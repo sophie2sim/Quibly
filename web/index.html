@@ -34,7 +34,7 @@
       <a class="brand" href="#"><span class="brand-mark">q</span><span>quibly</span></a>
       <div class="workspace-label">YOUR EVENTS</div>
       <button class="nav-item active" id="workspace-home">▦ All workspaces</button>
-      <p class="sidebar-note">One event. One place for every question.</p>
+      <nav id="sidebar-workspaces" class="sidebar-workspaces" aria-label="Event workspaces"></nav>
       <div class="sidebar-bottom"><span class="avatar" id="account-avatar">Q</span><div class="account-label"><strong id="account-name"></strong><small>Event community</small></div></div>
     </aside>
     <main class="main-content">
@@ -60,6 +60,17 @@
         <div id="join-code-panel"><label class="field-label" for="invite-code">Invite code</label><input id="invite-code" maxlength="10" placeholder="Ask the event owner for a code" autocomplete="off" autocapitalize="characters" spellcheck="false"></div></div>
       <p id="workspace-error" role="alert"></p>
       <div class="form-bottom"><button type="button" id="cancel-workspace" class="secondary-button">Cancel</button><button class="primary-button" id="submit-workspace">Create workspace</button></div>
+    </form>
+  </dialog>
+  <dialog id="edit-workspace-dialog" class="rule-dialog" aria-labelledby="edit-workspace-title">
+    <form id="edit-workspace-form">
+      <h2 id="edit-workspace-title">Edit workspace</h2>
+      <label class="field-label" for="edit-event-name">Event name</label>
+      <input id="edit-event-name" maxlength="100" required>
+      <label class="field-label" for="edit-event-description">About this event</label>
+      <textarea id="edit-event-description" rows="4" maxlength="1000"></textarea>
+      <p id="edit-workspace-error" role="alert"></p>
+      <div class="form-bottom"><button type="button" class="secondary-button" id="cancel-edit-workspace">Cancel</button><button class="primary-button" id="save-workspace">Save changes</button></div>
     </form>
   </dialog>
   <dialog id="share-dialog" class="rule-dialog share-dialog" aria-labelledby="share-title">

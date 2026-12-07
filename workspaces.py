@@ -62,7 +62,16 @@ def operate(state, user, action, payload):
     workspace = next((w for w in spaces if w['id'] == payload.get('workspaceId') and user_id in w['members']), None)
     if not workspace:
         raise PermissionError('Workspace unavailable. Join with an invite code first.')
-    if action == 'ask':
+    if action == 'edit':
+        if workspace['ownerId'] != user_id:
+            raise PermissionError('Only the event owner can edit this workspace.')
+        name = str(payload.get('name', '')).strip()
+        description = str(payload.get('description', '')).strip()
+        if not name or len(name) > 100 or len(description) > 1000:
+            raise ValueError('Enter an event name (up to 100 characters) and description (up to 1000).')
+        workspace['name'] = name
+        workspace['description'] = description
+    elif action == 'ask':
         text = str(payload.get('text', '')).strip()
         if not text or len(text) > 500:
             raise ValueError('Enter a question of up to 500 characters.')

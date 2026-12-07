@@ -64,4 +64,21 @@ class WorkspaceTests(unittest.TestCase):
         for text in ['', '???', 'a'*501]:
             with self.assertRaises(ValueError): self.ask(self.a, text)
 
+    def test_only_owner_can_edit_workspace_and_validation_is_atomic(self):
+        self.join(self.a)
+        with self.assertRaises(PermissionError):
+            self.call(self.a, 'edit', name='Hijacked', description='Wrong')
+        with self.assertRaises(ValueError):
+            self.call(self.owner, 'edit', name=' ', description='Wrong')
+        with self.assertRaises(ValueError):
+            self.call(self.owner, 'edit', name='Valid', description='x' * 1001)
+        original = self.call(self.owner, 'list')['workspaces'][0]
+        self.assertEqual(original['name'], 'Event')
+        updated = self.call(self.owner, 'edit', name=' Updated event ', description=' New details ')['workspace']
+        self.assertEqual(updated['name'], 'Updated event')
+        self.assertEqual(updated['description'], 'New details')
+        self.assertEqual(updated['code'], original['code'])
+        self.assertEqual(updated['memberCount'], 2)
+        self.assertEqual(self.call(self.a, 'list')['workspaces'][0]['name'], 'Updated event')
+
 if __name__ == '__main__': unittest.main()
