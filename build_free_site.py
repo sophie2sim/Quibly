@@ -3,18 +3,20 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-FILES = ('index.html', 'style.css', 'app.js', 'supabase-config.js', 'setup.html')
+FILES = ('index.html', 'style.css', 'app.js', 'supabase-config.js', 'setup.html', 'invites.js')
 
 
 def build():
     output = ROOT / 'free-site'
     output.mkdir(exist_ok=True)
-    for name in FILES:
+    files = (*FILES, *(str(p.relative_to(ROOT / 'web')) for p in (ROOT / 'web' / 'vendor').glob('*') if p.is_file()))
+    for name in files:
+        (output / name).parent.mkdir(parents=True, exist_ok=True)
         (output / name).write_bytes((ROOT / 'web' / name).read_bytes())
     (output / '.nojekyll').write_text('')
     archive = ROOT / 'quibly-free-site.zip'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
-        for name in (*FILES, '.nojekyll'):
+        for name in (*files, '.nojekyll'):
             bundle.write(output / name, name)
     print(f'Website folder: {output}')
     print(f'Website archive: {archive}')

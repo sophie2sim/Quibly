@@ -42,16 +42,36 @@
       <div id="workspace-content"></div>
     </main>
   </div>
-  <dialog id="workspace-dialog" class="rule-dialog">
+  <dialog id="workspace-dialog" class="rule-dialog" aria-labelledby="workspace-dialog-title">
     <form id="workspace-form">
       <h2 id="workspace-dialog-title">Create an event workspace</h2>
       <div id="create-fields"><label class="field-label" for="event-name">Event name</label><input id="event-name" maxlength="100" placeholder="e.g. Spring Hackathon"><label class="field-label" for="event-description">About this event</label><textarea id="event-description" maxlength="1000" rows="3" placeholder="What should attendees know?"></textarea></div>
-      <div id="join-fields" hidden><label class="field-label" for="invite-code">Invite code</label><input id="invite-code" maxlength="10" placeholder="Ask the event owner for a code"></div>
+      <div id="join-fields" hidden>
+        <div class="join-methods" role="group" aria-label="How to join">
+          <button type="button" data-join-method="code" aria-pressed="true">Enter code</button>
+          <button type="button" data-join-method="scan" aria-pressed="false">Scan QR code</button>
+        </div>
+        <div id="join-scan-panel" hidden>
+          <video id="qr-video" autoplay muted playsinline aria-label="Workspace QR scanner"></video>
+          <p id="qr-status" role="status">Point your camera at the workspace QR code.</p>
+          <button type="button" class="secondary-button" id="start-camera">Open camera</button>
+          <p class="scan-note">You can also scan an owner’s QR code with your phone’s Camera app. Camera images stay on your device.</p>
+        </div>
+        <div id="join-code-panel"><label class="field-label" for="invite-code">Invite code</label><input id="invite-code" maxlength="10" placeholder="Ask the event owner for a code" autocomplete="off" autocapitalize="characters" spellcheck="false"></div></div>
       <p id="workspace-error" role="alert"></p>
       <div class="form-bottom"><button type="button" id="cancel-workspace" class="secondary-button">Cancel</button><button class="primary-button" id="submit-workspace">Create workspace</button></div>
     </form>
   </dialog>
+  <dialog id="share-dialog" class="rule-dialog share-dialog" aria-labelledby="share-title">
+    <h2 id="share-title">Invite people</h2>
+    <p>Scan with your phone’s camera to open Quibly and join this event.</p>
+    <div id="share-qr"></div>
+    <p>Or enter this code: <strong id="share-code"></strong></p>
+    <label class="field-label" for="share-link">Invite link</label>
+    <input id="share-link" readonly onclick="this.select()">
+    <div class="form-bottom"><button type="button" class="secondary-button" id="close-share">Done</button></div>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="supabase-config.js"></script><script src="app.js"></script>
+  <script src="supabase-config.js"></script><script src="vendor/qrcode.js"></script><script src="vendor/jsqr.js"></script><script src="invites.js"></script><script src="app.js"></script>
 </body>
 </html>

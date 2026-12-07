@@ -77,6 +77,7 @@ function showApp(email) {
   document.querySelector('#account-name').textContent = email;
   document.querySelector('#account-avatar').textContent = email[0].toUpperCase();
   loadWorkspaces();
+  openPendingInvite();
 }
 
 function setAuthMode(mode) {
@@ -264,12 +265,12 @@ function renderWorkspaces() {
   const workspace = workspaces.find(w => w.id === selectedId);
   document.querySelector('#breadcrumb-current').textContent = workspace?.name || 'Workspaces';
   if (!workspace) {
-    content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">MAKE ROOM FOR YOUR EVENT</div><h1>Your workspaces</h1><p class="subtitle">Bring people together. Answer once, help everyone.</p></div><div class="workspace-actions"><button class="secondary-button" data-dialog="join">Join with code</button><button class="primary-button" data-dialog="create">＋ Create workspace</button></div></section><section class="workspace-section"><h2>My Workspaces</h2><p class="subtitle">Events you created and manage.</p>${workspaceCards(workspaces.filter(w => w.isOwner), true)}</section><section class="workspace-section"><h2>Joined Workspaces</h2><p class="subtitle">Events you’re part of.</p>${workspaceCards(workspaces.filter(w => !w.isOwner), false)}</section>`;
+    content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">MAKE ROOM FOR YOUR EVENT</div><h1>Your workspaces</h1><p class="subtitle">Bring people together. Answer once, help everyone.</p></div><div class="workspace-actions"><button class="secondary-button" data-dialog="join">Join</button><button class="primary-button" data-dialog="create">＋ Create workspace</button></div></section><section class="workspace-section"><h2>My Workspaces</h2><p class="subtitle">Events you created and manage.</p>${workspaceCards(workspaces.filter(w => w.isOwner), true)}</section><section class="workspace-section"><h2>Joined Workspaces</h2><p class="subtitle">Events you’re part of.</p>${workspaceCards(workspaces.filter(w => !w.isOwner), false)}</section>`;
     return;
   }
   if (!workspace.isOwner && activeTab === 'inbox') activeTab = 'chat';
   const pending = workspace.questions.filter(q => !q.answer);
-  content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">${workspace.isOwner ? 'YOUR EVENT' : 'EVENT WORKSPACE'}</div><h1>${e(workspace.name)}</h1><p class="subtitle">${e(workspace.description)}</p></div>${workspace.isOwner ? `<div class="invite-box">Invite code <strong>${e(workspace.code)}</strong><small>Share this code with attendees</small></div>` : ''}</section><div class="workspace-tabs" role="tablist" aria-label="Workspace tabs">${[['chat','Chat'],['faq','FAQ'],...(workspace.isOwner ? [['inbox',`Owner inbox (${pending.length})`]] : [])].map(([key,label]) => `<button role="tab" aria-selected="${activeTab === key}" data-tab="${key}" class="${activeTab === key ? 'selected' : ''}">${e(label)}</button>`).join('')}</div><section class="event-panel" id="event-panel"></section>`;
+  content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">${workspace.isOwner ? 'YOUR EVENT' : 'EVENT WORKSPACE'}</div><h1>${e(workspace.name)}</h1><p class="subtitle">${e(workspace.description)}</p></div>${workspace.isOwner ? `<div class="invite-box">Invite code <strong>${e(workspace.code)}</strong><small>Share this code with attendees</small><button type="button" class="secondary-button share-invite" data-share="${e(workspace.id)}">Show QR code</button></div>` : ''}</section><div class="workspace-tabs" role="tablist" aria-label="Workspace tabs">${[['chat','Chat'],['faq','FAQ'],...(workspace.isOwner ? [['inbox',`Owner inbox (${pending.length})`]] : [])].map(([key,label]) => `<button role="tab" aria-selected="${activeTab === key}" data-tab="${key}" class="${activeTab === key ? 'selected' : ''}">${e(label)}</button>`).join('')}</div><section class="event-panel" id="event-panel"></section>`;
   const panel = document.querySelector('#event-panel');
   if (activeTab === 'faq') {
     panel.innerHTML = `<h2>Frequently asked questions</h2><p class="subtitle">Approved answers appear here after 8 matching questions from at least 2 people.</p>${workspace.faqs.length ? workspace.faqs.map(f => `<article class="faq-item"><span class="status-pill">Asked ${f.count} times</span><h3>${e(f.question)}</h3><p class="message-text">${e(f.answer)}</p></article>`).join('') : '<div class="workspace-empty">No FAQs yet. Ask a question in Chat to get started.</div>'}`;
@@ -282,6 +283,7 @@ function renderWorkspaces() {
 }
 
 function openWorkspaceDialog(mode) {
+  QuiblyInvites.stopCamera();
   workspaceMode = mode;
   document.querySelector('#workspace-form').reset();
   document.querySelector('#workspace-error').textContent = '';
@@ -291,7 +293,11 @@ function openWorkspaceDialog(mode) {
   document.querySelector('#join-fields').hidden = mode !== 'join';
   document.querySelector('#event-name').required = mode === 'create';
   document.querySelector('#invite-code').required = mode === 'join';
-  document.querySelector('#workspace-dialog').showModal();
+  QuiblyInvites.setMethod('code');
+  document.querySelector('#submit-workspace').hidden = false;
+  document.querySelector('#invite-code').required = mode === 'join';
+  const dialog = document.querySelector('#workspace-dialog');
+  if (!dialog.open) dialog.showModal();
 }
 
 document.querySelector('#workspace-home').addEventListener('click', () => {selectedId = null; renderWorkspaces();});
@@ -309,6 +315,10 @@ document.querySelector('#workspace-form').addEventListener('submit', async event
 });
 content.addEventListener('click', event => {
   const target = event.target.closest('button'); if (!target) return;
+  if (target.dataset.share) {
+    const workspace = workspaces.find(w => w.id === target.dataset.share && w.isOwner);
+    if (workspace) QuiblyInvites.showShare(workspace);
+  }
   if (target.dataset.dialog) openWorkspaceDialog(target.dataset.dialog);
   if (target.dataset.open) { selectedId = target.dataset.open; activeTab = 'chat'; renderWorkspaces(); }
   if (target.dataset.tab) { activeTab = target.dataset.tab; renderWorkspaces(); }
@@ -330,4 +340,19 @@ content.addEventListener('submit', async event => {
   } catch (error) { showToast(error.message); }
   finally { button.disabled = false; }
 });
+function openPendingInvite() {
+  if (!authScreen.hidden) return;
+  const code = QuiblyInvites.takeInvite();
+  if (code) {
+    openWorkspaceDialog('join');
+    document.querySelector('#invite-code').value = code;
+  }
+}
+QuiblyInvites.init(code => {
+  QuiblyInvites.setMethod('code');
+  document.querySelector('#invite-code').value = code;
+  document.querySelector('#workspace-error').textContent = 'Invite found. Select Join workspace to continue.';
+  document.querySelector('#submit-workspace').focus();
+});
+window.addEventListener('quibly:invite', openPendingInvite);
 initialize();
