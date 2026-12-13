@@ -81,4 +81,37 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(updated['memberCount'], 2)
         self.assertEqual(self.call(self.a, 'list')['workspaces'][0]['name'], 'Updated event')
 
+    def test_cohosts_can_answer_edit_and_share_but_cannot_manage_roles(self):
+        self.join(self.a); self.join(self.b)
+        question = self.ask(self.b)['questions'][0]
+        updated = self.call(self.owner, 'set_cohost', userId='a', isCohost=True)['workspace']
+        self.assertEqual(next(m for m in updated['members'] if m['id'] == 'a')['role'], 'cohost')
+        host = self.call(self.a, 'list')['workspaces'][0]
+        self.assertTrue(host['isHost'])
+        self.assertFalse(host['isOwner'])
+        self.assertEqual(host['role'], 'cohost')
+        self.assertEqual(host['questions'][0]['id'], question['id'])
+        self.assertIn('suggestion', host['questions'][0])
+        self.call(self.a, 'answer', questionId=question['id'], answer='A host answer')
+        self.call(self.a, 'edit', name='Co-host edited event', description='New details')
+        with self.assertRaises(PermissionError):
+            self.call(self.a, 'set_cohost', userId='b', isCohost=True)
+        with self.assertRaises(PermissionError):
+            self.call(self.b, 'set_cohost', userId='b', isCohost=True)
+        with self.assertRaises(ValueError):
+            self.call(self.owner, 'set_cohost', userId='stranger', isCohost=True)
+        with self.assertRaises(ValueError):
+            self.call(self.owner, 'set_cohost', userId='owner', isCohost=False)
+        self.call(self.owner, 'set_cohost', userId='b', isCohost=True)
+        self.assertTrue(self.call(self.b, 'list')['workspaces'][0]['isHost'])
+        self.call(self.owner, 'set_cohost', userId='a', isCohost=False)
+        attendee = self.call(self.a, 'list')['workspaces'][0]
+        self.assertFalse(attendee['isHost'])
+        self.assertEqual(attendee['questions'], [])
+        self.assertEqual(attendee['members'], [])
+        with self.assertRaises(PermissionError):
+            self.call(self.a, 'answer', questionId=question['id'], answer='No longer a host')
+        with self.assertRaises(PermissionError):
+            self.call(self.a, 'edit', name='Blocked', description='No')
+
 if __name__ == '__main__': unittest.main()

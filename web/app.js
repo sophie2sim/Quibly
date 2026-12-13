@@ -257,6 +257,7 @@ async function loadWorkspaces() {
   } finally { loadingWorkspaces = false; }
 }
 
+function canHost(workspace) { return Boolean(workspace?.isOwner || workspace?.isHost); }
 function actionIcon(kind) {
   return kind === 'edit'
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg>'
@@ -272,19 +273,19 @@ function workspaceGroups() {
   const pins = pinnedIds();
   return {
     pinned: pins.map(id => workspaces.find(w => w.id === id)).filter(Boolean),
-    owned: workspaces.filter(w => w.isOwner && !pins.includes(w.id)),
-    joined: workspaces.filter(w => !w.isOwner && !pins.includes(w.id))
+    owned: workspaces.filter(w => canHost(w) && !pins.includes(w.id)),
+    joined: workspaces.filter(w => !canHost(w) && !pins.includes(w.id))
   };
 }
 function workspaceActions(workspace) {
   const pinned = pinnedIds().includes(workspace.id);
-  return `<button type="button" class="workspace-action ${pinned ? 'is-pinned' : ''}" data-pin="${e(workspace.id)}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${e(workspace.name)}" title="${pinned ? 'Unpin' : 'Pin'} workspace">${actionIcon('pin')}</button>${workspace.isOwner ? `<button type="button" class="workspace-action" data-edit="${e(workspace.id)}" aria-label="Edit ${e(workspace.name)}" title="Edit workspace">${actionIcon('edit')}</button>` : ''}`;
+  return `<button type="button" class="workspace-action ${pinned ? 'is-pinned' : ''}" data-pin="${e(workspace.id)}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${e(workspace.name)}" title="${pinned ? 'Unpin' : 'Pin'} workspace">${actionIcon('pin')}</button>${canHost(workspace) ? `<button type="button" class="workspace-action" data-edit="${e(workspace.id)}" aria-label="Edit ${e(workspace.name)}" title="Edit workspace">${actionIcon('edit')}</button>` : ''}`;
 }
 function renderSidebar() {
   const groups = workspaceGroups();
   document.querySelector('#workspace-home').classList.toggle('active', !selectedId);
   document.querySelector('#sidebar-workspaces').innerHTML = [
-    ['pinned', 'Pinned'], ['owned', 'My Workspaces'], ['joined', 'Joined Workspaces']
+    ['pinned', 'Pinned'], ['owned', 'Hosting'], ['joined', 'Joined Workspaces']
   ].map(([key, title]) => key === 'pinned' && !groups[key].length ? '' : `<section class="sidebar-group" data-group="${key}"><h2 class="sidebar-group-title">${title}</h2>${groups[key].length ? groups[key].map(w => `<div class="sidebar-workspace ${w.id === selectedId ? 'is-current' : ''}"><button type="button" class="sidebar-workspace-open" data-open="${e(w.id)}" ${w.id === selectedId ? 'aria-current="page"' : ''} title="${e(w.name)}">${e(w.name)}</button><div class="sidebar-workspace-actions">${workspaceActions(w)}</div></div>`).join('') : '<p class="sidebar-empty">No workspaces yet</p>'}</section>`).join('');
 }
 function workspaceCards(items, owned) {
@@ -298,20 +299,25 @@ function renderWorkspaces() {
   const groups = workspaceGroups();
   document.querySelector('#breadcrumb-current').textContent = workspace?.name || 'Workspaces';
   if (!workspace) {
-    content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">MAKE ROOM FOR YOUR EVENT</div><h1>Your workspaces</h1><p class="subtitle">Bring people together. Answer once, help everyone.</p></div><div class="workspace-actions"><button class="secondary-button" data-dialog="join">Join</button><button class="primary-button" data-dialog="create">＋ Create workspace</button></div></section>${groups.pinned.length ? `<section class="workspace-section" data-home-group="pinned"><h2>Pinned</h2><p class="subtitle">Your favorites, in the order you pinned them.</p>${workspaceCards(groups.pinned, false)}</section>` : ''}<section class="workspace-section"><h2>My Workspaces</h2><p class="subtitle">Events you created and manage.</p>${workspaceCards(groups.owned, true)}</section><section class="workspace-section"><h2>Joined Workspaces</h2><p class="subtitle">Events you’re part of.</p>${workspaceCards(groups.joined, false)}</section>`;
+    content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">MAKE ROOM FOR YOUR EVENT</div><h1>Your workspaces</h1><p class="subtitle">Bring people together. Answer once, help everyone.</p></div><div class="workspace-actions"><button class="secondary-button" data-dialog="join">Join</button><button class="primary-button" data-dialog="create">＋ Create workspace</button></div></section>${groups.pinned.length ? `<section class="workspace-section" data-home-group="pinned"><h2>Pinned</h2><p class="subtitle">Your favorites, in the order you pinned them.</p>${workspaceCards(groups.pinned, false)}</section>` : ''}<section class="workspace-section"><h2>Hosting</h2><p class="subtitle">Events you create or co-host.</p>${workspaceCards(groups.owned, true)}</section><section class="workspace-section"><h2>Joined Workspaces</h2><p class="subtitle">Events you’re part of.</p>${workspaceCards(groups.joined, false)}</section>`;
     return;
   }
-  if (!workspace.isOwner && activeTab === 'inbox') activeTab = 'chat';
+  const host = canHost(workspace);
+  if (host && activeTab === 'chat') activeTab = 'inbox';
+  if (!host && ['inbox', 'team'].includes(activeTab)) activeTab = 'chat';
+  if (!workspace.isOwner && activeTab === 'team') activeTab = host ? 'inbox' : 'chat';
   const pending = workspace.questions.filter(q => !q.answer);
-  content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">${workspace.isOwner ? 'YOUR EVENT' : 'EVENT WORKSPACE'}</div><div class="workspace-title-row"><h1>${e(workspace.name)}</h1>${workspace.isOwner ? `<button type="button" class="workspace-action" data-edit="${e(workspace.id)}" aria-label="Edit workspace" title="Edit workspace">${actionIcon('edit')}</button>` : ''}</div><p class="subtitle">${e(workspace.description)}</p></div>${workspace.isOwner ? `<div class="invite-box">Invite code <strong>${e(workspace.code)}</strong><small>Share this code with attendees</small><button type="button" class="secondary-button share-invite" data-share="${e(workspace.id)}">Show QR code</button></div>` : ''}</section><div class="workspace-tabs" role="tablist" aria-label="Workspace tabs">${[['chat','Chat'],['faq','FAQ'],...(workspace.isOwner ? [['inbox',`Owner inbox (${pending.length})`]] : [])].map(([key,label]) => `<button role="tab" aria-selected="${activeTab === key}" data-tab="${key}" class="${activeTab === key ? 'selected' : ''}">${e(label)}</button>`).join('')}</div><section class="event-panel" id="event-panel"></section>`;
+  content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">${host ? (workspace.isOwner ? 'YOUR EVENT' : 'CO-HOSTING') : 'EVENT WORKSPACE'}</div><div class="workspace-title-row"><h1>${e(workspace.name)}</h1>${canHost(workspace) ? `<button type="button" class="workspace-action" data-edit="${e(workspace.id)}" aria-label="Edit workspace" title="Edit workspace">${actionIcon('edit')}</button>` : ''}</div><p class="subtitle">${e(workspace.description)}</p></div>${host ? `<div class="invite-box">Invite code <strong>${e(workspace.code)}</strong><small>Share this code with attendees</small><button type="button" class="secondary-button share-invite" data-share="${e(workspace.id)}">Show QR code</button></div>` : ''}</section><div class="workspace-tabs" role="tablist" aria-label="Workspace tabs">${[...(host ? [['inbox',`Host inbox (${pending.length})`]] : [['chat','Chat']]),['faq','FAQ'],...(workspace.isOwner ? [['team','Co-hosts']] : [])].map(([key,label]) => `<button role="tab" aria-selected="${activeTab === key}" data-tab="${key}" class="${activeTab === key ? 'selected' : ''}">${e(label)}</button>`).join('')}</div><section class="event-panel" id="event-panel"></section>`;
   const panel = document.querySelector('#event-panel');
-  if (activeTab === 'faq') {
-    panel.innerHTML = `<h2>Frequently asked questions</h2><p class="subtitle">Approved answers appear here after 8 matching questions from at least 2 people.</p>${workspace.faqs.length ? workspace.faqs.map(f => `<article class="faq-item"><span class="status-pill">Asked ${f.count} times</span><h3>${e(f.question)}</h3><p class="message-text">${e(f.answer)}</p></article>`).join('') : '<div class="workspace-empty">No FAQs yet. Ask a question in Chat to get started.</div>'}`;
+  if (activeTab === 'team') {
+    panel.innerHTML = `<h2>Co-hosts</h2><p class="subtitle">Ask someone to join with the event invite code, then make them a co-host below. Co-hosts can read and answer all attendee questions, edit event details, and share invites. Only you can change co-host roles.</p>${Array.isArray(workspace.members) ? `<div class="host-members">${workspace.members.map(member => `<div class="host-member"><div><strong>${e(member.email)}</strong><small>${member.role === 'owner' ? 'Creator' : member.role === 'cohost' ? 'Co-host' : 'Attendee'}</small></div>${member.role === 'owner' ? '' : `<button type="button" class="secondary-button" data-cohost-user="${e(member.id)}" data-cohost-enable="${member.role !== 'cohost'}">${member.role === 'cohost' ? 'Remove co-host' : 'Make co-host'}</button>`}</div>`).join('')}</div>` : '<p class="workspace-empty">Co-host setup is not enabled for this workspace database yet.</p>'}`;
+  } else if (activeTab === 'faq') {
+    panel.innerHTML = `<h2>Frequently asked questions</h2><p class="subtitle">Approved answers appear here after 8 matching questions from at least 2 people.</p>${workspace.faqs.length ? workspace.faqs.map(f => `<article class="faq-item"><span class="status-pill">Asked ${f.count} times</span><h3>${e(f.question)}</h3><p class="message-text">${e(f.answer)}</p></article>`).join('') : '<div class="workspace-empty">No FAQs yet. Repeated attendee questions with approved answers will appear here.</div>'}`;
   } else if (activeTab === 'inbox') {
     panel.innerHTML = `<h2>Review & reply</h2><p class="subtitle">Approve each reply before it reaches the attendee. Your answers become saved suggestions for this event.</p>${pending.length ? pending.map(q => `<article class="question-item"><small>${e(q.author)} · ${e(new Date(q.createdAt).toLocaleString())}</small><h3>${e(q.text)}</h3><form data-answer="${e(q.id)}"><label class="field-label" for="draft-${e(q.id)}">${q.suggestion ? 'Suggested draft from a saved answer' : 'Write your first answer'}</label><textarea id="draft-${e(q.id)}" name="answer" rows="3" maxlength="5000" required>${e(draftCache.get(q.id) ?? q.suggestion)}</textarea><button class="primary-button">Approve & send</button></form></article>`).join('') : '<div class="workspace-empty">You’re all caught up. New questions will appear here.</div>'}`;
   } else {
     const mine = workspace.questions.filter(q => q.author === localStorage.getItem('quickreplyEmail'));
-    panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event owner. Common answers are shared in FAQ.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>Event team</small><p class="message-text">${e(q.answer || 'Waiting for the event owner to review and reply…')}</p></div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
+    panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event hosts. Common answers are shared in FAQ.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>Event team</small><p class="message-text">${e(q.answer || 'Waiting for an event host to review and reply…')}</p></div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
   }
 }
 
@@ -340,7 +346,7 @@ document.querySelector('#workspace-form').addEventListener('submit', async event
   const button = document.querySelector('#submit-workspace'); button.disabled = true;
   try {
     const data = await workspaceAPI(workspaceMode, {name: document.querySelector('#event-name').value, description: document.querySelector('#event-description').value, code: document.querySelector('#invite-code').value});
-    selectedId = data.workspace.id; activeTab = data.workspace.isOwner ? 'inbox' : 'chat';
+    selectedId = data.workspace.id; activeTab = canHost(data.workspace) ? 'inbox' : 'chat';
     document.querySelector('#workspace-dialog').close();
     await loadWorkspaces(); renderWorkspaces();
   } catch (error) { document.querySelector('#workspace-error').textContent = error.message; }
@@ -358,13 +364,14 @@ document.querySelector('#app-shell').addEventListener('click', event => {
       renderWorkspaces();
     } catch { showToast('Could not save pins. Check your browser storage settings.'); }
   }
+  if (target.dataset.cohostUser) updateCohost(target);
   if (target.dataset.edit) openEditWorkspace(target.dataset.edit);
   if (target.dataset.share) {
-    const workspace = workspaces.find(w => w.id === target.dataset.share && w.isOwner);
+    const workspace = workspaces.find(w => w.id === target.dataset.share && canHost(w));
     if (workspace) QuiblyInvites.showShare(workspace);
   }
   if (target.dataset.dialog) openWorkspaceDialog(target.dataset.dialog);
-  if (target.dataset.open) { selectedId = target.dataset.open; activeTab = 'chat'; renderWorkspaces(); }
+  if (target.dataset.open) { selectedId = target.dataset.open; activeTab = canHost(workspaces.find(w => w.id === selectedId)) ? 'inbox' : 'chat'; renderWorkspaces(); }
   if (target.dataset.tab) { activeTab = target.dataset.tab; renderWorkspaces(); }
 });
 content.addEventListener('input', event => {
@@ -380,13 +387,30 @@ content.addEventListener('submit', async event => {
     await workspaceAPI(questionId ? 'answer' : 'ask', {workspaceId: selectedId, ...(questionId ? {questionId, answer: form.elements.answer.value} : {text: form.elements.text.value})});
     draftCache.delete(questionId || `ask-${selectedId}`);
     await loadWorkspaces(); renderWorkspaces();
-    showToast(questionId ? 'Reply sent and saved for this event' : 'Question sent to the event owner');
+    showToast(questionId ? 'Reply sent and saved for this event' : 'Question sent to the event hosts');
   } catch (error) { showToast(error.message); }
   finally { button.disabled = false; }
 });
+async function updateCohost(button) {
+  const workspaceId = selectedId;
+  const userId = button.dataset.cohostUser;
+  const enabled = button.dataset.cohostEnable === 'true';
+  button.disabled = true;
+  try {
+    const data = cloud
+      ? await supabase('rpc/quibly_set_cohost', {method: 'POST', body: JSON.stringify({p_workspace_id: workspaceId, p_user_id: userId, p_is_cohost: enabled})})
+      : await workspaceAPI('set_cohost', {workspaceId, userId, isCohost: enabled});
+    workspaces = workspaces.map(w => w.id === data.workspace.id ? data.workspace : w);
+    renderWorkspaces();
+    showToast(enabled ? 'Co-host added' : 'Co-host removed');
+  } catch (error) {
+    showToast(/quibly_set_cohost|schema cache/i.test(error.message)
+      ? 'Co-hosts need a database update. Run supabase/cohosts.sql in Supabase SQL Editor.' : error.message);
+  } finally { button.disabled = false; }
+}
 let editingWorkspaceId = null;
 function openEditWorkspace(id) {
-  const workspace = workspaces.find(w => w.id === id && w.isOwner);
+  const workspace = workspaces.find(w => w.id === id && canHost(w));
   if (!workspace) return;
   editingWorkspaceId = id;
   document.querySelector('#edit-event-name').value = workspace.name;

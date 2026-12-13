@@ -21,3 +21,18 @@ For an existing Supabase project, run `supabase/workspace_edit.sql` once in SQL 
 to enable the owner-only update function. New installations get it automatically
 when running the full `supabase/workspaces.sql`. Local Python mode supports editing
 after restarting `server.py`. Invite codes, members, and chat history are retained.
+
+## Co-hosts
+
+Creators and co-hosts use **Host inbox** and **FAQ**, without an attendee Chat tab.
+Hosted events appear under **Hosting** in the sidebar and on the home screen.
+The creator also has a **Co-hosts** tab. Ask a teammate to join with the normal
+code/QR invite, then select **Make co-host** beside their account. Multiple members
+can co-host. Co-hosts can view/answer attendee questions, edit event details, and
+share the attendee invite. Only the creator can add or remove hosting roles.
+Removing a co-host keeps their membership and returns them to the attendee view.
+
+For an existing Supabase project, run `supabase/cohosts.sql` in SQL Editor once
+(or run the updated full `supabase/workspaces.sql`). It preserves existing events,
+questions, answers, and memberships. New projects can run the full workspace setup.
+Local mode supports the same roles after restarting `server.py`.

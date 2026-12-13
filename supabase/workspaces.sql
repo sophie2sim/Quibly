@@ -46,12 +46,28 @@ alter table public.event_topics enable row level security;
 alter table public.event_questions enable row level security;
 revoke all on public.event_workspaces, public.event_members, public.event_topics, public.event_questions from anon, authenticated;
 
+alter table public.event_members add column if not exists is_cohost boolean not null default false;
+create or replace function public.event_is_host(p_workspace uuid, p_user uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists(select 1 from public.event_workspaces w
+    join public.event_members m on m.workspace_id = w.id and m.user_id = p_user
+    where w.id = p_workspace and (w.owner_id = p_user or m.is_cohost));
+$$;
+revoke all on function public.event_is_host(uuid, uuid) from public, anon, authenticated;
+
 create or replace function public.event_workspace_view(p_workspace uuid, p_user uuid)
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'id', w.id, 'ownerId', w.owner_id, 'name', w.name, 'description', w.description,
-    'code', case when w.owner_id = p_user then w.invite_code else null end,
+    'code', case when public.event_is_host(w.id, p_user) then w.invite_code else null end,
     'isOwner', w.owner_id = p_user,
+    'isHost', public.event_is_host(w.id, p_user),
+    'role', case when w.owner_id = p_user then 'owner' when public.event_is_host(w.id, p_user) then 'cohost' else 'member' end,
+    'members', case when w.owner_id = p_user then coalesce((
+      select jsonb_agg(jsonb_build_object('id', m.user_id, 'email', u.email,
+        'role', case when m.user_id = w.owner_id then 'owner' when m.is_cohost then 'cohost' else 'member' end) order by u.email)
+      from public.event_members m join auth.users u on u.id = m.user_id where m.workspace_id = w.id
+    ), '[]'::jsonb) else '[]'::jsonb end,
     'memberCount', (select count(*) from public.event_members m where m.workspace_id = w.id),
     'faqs', coalesce((
       select jsonb_agg(jsonb_build_object('id', f.id, 'question', f.question, 'answer', f.answer, 'count', f.ask_count) order by f.ask_count desc, f.id)
@@ -66,10 +82,10 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       select jsonb_agg(
         jsonb_build_object('id', q.id, 'topicId', q.topic_id, 'text', q.question,
           'author', q.author, 'answer', q.answer, 'createdAt', q.created_at, 'answeredAt', q.answered_at)
-        || case when w.owner_id = p_user then jsonb_build_object('suggestion', t.answer) else '{}'::jsonb end
+        || case when public.event_is_host(w.id, p_user) then jsonb_build_object('suggestion', t.answer) else '{}'::jsonb end
         order by q.created_at, q.id)
       from public.event_questions q join public.event_topics t on t.id = q.topic_id
-      where q.workspace_id = w.id and (w.owner_id = p_user or q.user_id = p_user)
+      where q.workspace_id = w.id and (public.event_is_host(w.id, p_user) or q.user_id = p_user)
     ), '[]'::jsonb)
   ) from public.event_workspaces w where w.id = p_workspace
     and exists (select 1 from public.event_members m where m.workspace_id = w.id and m.user_id = p_user);
@@ -108,14 +124,14 @@ begin
       raise exception 'Enter an event name (up to 100 characters) and description (up to 1000).' using errcode = '22023';
     end if;
     insert into public.event_workspaces(owner_id, name, description) values(caller, title, details) returning * into event;
-    insert into public.event_members values(event.id, caller);
+    insert into public.event_members(workspace_id, user_id) values(event.id, caller);
   elsif p_action = 'join' then
     select * into event from public.event_workspaces
       where invite_code = upper(btrim(coalesce(p_payload->>'code', ''))) for update;
     if not found then
       raise exception 'No event found with that invite code.' using errcode = '22023';
     end if;
-    insert into public.event_members values(event.id, caller) on conflict do nothing;
+    insert into public.event_members(workspace_id, user_id) values(event.id, caller) on conflict do nothing;
   elsif p_action in ('ask', 'answer') then
     -- Lock the event to serialize topic creation and answer updates for this event.
     select w.* into event from public.event_workspaces w
@@ -136,8 +152,8 @@ begin
       insert into public.event_questions(workspace_id, topic_id, user_id, author, question)
         values(event.id, topic, caller, coalesce(auth.jwt()->>'email', 'Attendee'), body);
     else
-      if event.owner_id <> caller then
-        raise exception 'Only the event owner can approve answers.' using errcode = '42501';
+      if not public.event_is_host(event.id, caller) then
+        raise exception 'Only hosts can approve answers.' using errcode = '42501';
       end if;
       body := btrim(coalesce(p_payload->>'answer', ''));
       if char_length(body) not between 1 and 5000 then
@@ -178,13 +194,41 @@ begin
     raise exception 'Enter an event name (up to 100 characters) and description (up to 1000).' using errcode = '22023';
   end if;
   update public.event_workspaces set name = title, description = details
-    where id = p_workspace_id and owner_id = caller returning id into updated_id;
+    where id = p_workspace_id and public.event_is_host(id, caller) returning id into updated_id;
   if updated_id is null then
-    raise exception 'Only the event owner can edit this workspace.' using errcode = '42501';
+    raise exception 'Only hosts can edit this workspace.' using errcode = '42501';
   end if;
   return jsonb_build_object('workspace', public.event_workspace_view(updated_id, caller));
 end;
 $$;
 revoke all on function public.quibly_edit_workspace(uuid, text, text) from public, anon;
 grant execute on function public.quibly_edit_workspace(uuid, text, text) to authenticated;
+commit;
+
+begin;
+create or replace function public.quibly_set_cohost(p_workspace_id uuid, p_user_id uuid, p_is_cohost boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  caller uuid := auth.uid();
+  event public.event_workspaces%rowtype;
+begin
+  if caller is null then
+    raise exception 'Sign in required.' using errcode = '42501';
+  end if;
+  select * into event from public.event_workspaces where id = p_workspace_id and owner_id = caller for update;
+  if not found then
+    raise exception 'Only the creator can manage co-hosts.' using errcode = '42501';
+  end if;
+  if p_user_id = event.owner_id or p_is_cohost is null then
+    raise exception 'Choose another workspace member and a valid co-host role.' using errcode = '22023';
+  end if;
+  update public.event_members set is_cohost = p_is_cohost where workspace_id = event.id and user_id = p_user_id;
+  if not found then
+    raise exception 'That person must join this workspace first.' using errcode = '22023';
+  end if;
+  return jsonb_build_object('workspace', public.event_workspace_view(event.id, caller));
+end;
+$$;
+revoke all on function public.quibly_set_cohost(uuid, uuid, boolean) from public, anon;
+grant execute on function public.quibly_set_cohost(uuid, uuid, boolean) to authenticated;
 commit;

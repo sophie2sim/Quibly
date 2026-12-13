@@ -219,6 +219,9 @@ class Handler(BaseHTTPRequestHandler):
             with FILE_LOCK:
                 path = DATA / "workspaces.json"
                 state = read_json(path, {"workspaces": []})
+                emails = {item['id']: item['email'] for item in read_json(USERS_FILE, [])}
+                for workspace in state['workspaces']:
+                    workspace['memberEmails'] = {member: emails.get(member, 'Member') for member in workspace['members']}
                 result = operate(state, user, action, payload)
                 if action != "list":
                     write_json(path, state)

@@ -11,10 +11,20 @@ def normalized(text):
     return ' '.join(re.findall(r'\w+', text.casefold()))
 
 
+def is_host(workspace, user_id):
+    return workspace['ownerId'] == user_id or user_id in workspace.get('cohosts', [])
+
+
 def public_workspace(workspace, user_id):
     owner = workspace['ownerId'] == user_id
-    result = {key: value for key, value in workspace.items() if key not in {'members', 'topics', 'questions'}}
+    host = is_host(workspace, user_id)
+    result = {key: value for key, value in workspace.items() if key not in {'members', 'topics', 'questions', 'cohosts', 'memberEmails'}}
     result['isOwner'] = owner
+    result['isHost'] = host
+    result['role'] = 'owner' if owner else 'cohost' if host else 'member'
+    result['members'] = [{'id': member, 'email': workspace.get('memberEmails', {}).get(member, member),
+                          'role': 'owner' if member == workspace['ownerId'] else 'cohost' if is_host(workspace, member) else 'member'}
+                         for member in workspace['members']] if owner else []
     result['memberCount'] = len(workspace['members'])
     topics = {topic['id']: topic for topic in workspace['topics']}
     result['faqs'] = [dict(topic, count=sum(q['topicId'] == topic['id'] for q in workspace['questions']))
@@ -23,11 +33,11 @@ def public_workspace(workspace, user_id):
                       and len({q['userId'] for q in workspace['questions'] if q['topicId'] == topic['id']}) >= 2]
     result['questions'] = []
     for question in workspace['questions']:
-        if not owner and question['userId'] != user_id:
+        if not host and question['userId'] != user_id:
             continue
         item = dict(question)
         item.pop('userId', None)
-        if owner:
+        if host:
             item['suggestion'] = topics[question['topicId']].get('answer', '')
         result['questions'].append(item)
     return result
@@ -48,7 +58,7 @@ def operate(state, user, action, payload):
         while any(w['code'] == code for w in spaces):
             code = secrets.token_hex(5).upper()
         workspace = {'id': uuid.uuid4().hex, 'name': name, 'description': description, 'code': code,
-                     'ownerId': user_id, 'members': [user_id], 'topics': [], 'questions': []}
+                     'ownerId': user_id, 'members': [user_id], 'cohosts': [], 'memberEmails': {user_id: user['email']}, 'topics': [], 'questions': []}
         spaces.append(workspace)
         return {'workspace': public_workspace(workspace, user_id)}
     if action == 'join':
@@ -56,15 +66,28 @@ def operate(state, user, action, payload):
         workspace = next((w for w in spaces if w['code'] == code), None)
         if not workspace:
             raise ValueError('No event found with that invite code.')
+        workspace.setdefault('memberEmails', {})[user_id] = user['email']
         if user_id not in workspace['members']:
             workspace['members'].append(user_id)
         return {'workspace': public_workspace(workspace, user_id)}
     workspace = next((w for w in spaces if w['id'] == payload.get('workspaceId') and user_id in w['members']), None)
     if not workspace:
         raise PermissionError('Workspace unavailable. Join with an invite code first.')
-    if action == 'edit':
+    if action == 'set_cohost':
         if workspace['ownerId'] != user_id:
-            raise PermissionError('Only the event owner can edit this workspace.')
+            raise PermissionError('Only the creator can manage co-hosts.')
+        target = payload.get('userId')
+        enabled = payload.get('isCohost')
+        if target not in workspace['members'] or target == workspace['ownerId'] or not isinstance(enabled, bool):
+            raise ValueError('Choose another workspace member and a valid co-host role.')
+        cohosts = workspace.setdefault('cohosts', [])
+        if enabled and target not in cohosts:
+            cohosts.append(target)
+        elif not enabled and target in cohosts:
+            cohosts.remove(target)
+    elif action == 'edit':
+        if not is_host(workspace, user_id):
+            raise PermissionError('Only hosts can edit this workspace.')
         name = str(payload.get('name', '')).strip()
         description = str(payload.get('description', '')).strip()
         if not name or len(name) > 100 or len(description) > 1000:
@@ -86,8 +109,8 @@ def operate(state, user, action, payload):
             'userId': user_id, 'author': user['email'], 'createdAt': datetime.now(timezone.utc).isoformat(),
             'answer': '', 'answeredAt': None})
     elif action == 'answer':
-        if workspace['ownerId'] != user_id:
-            raise PermissionError('Only the event owner can approve answers.')
+        if not is_host(workspace, user_id):
+            raise PermissionError('Only hosts can approve answers.')
         question = next((q for q in workspace['questions'] if q['id'] == payload.get('questionId')), None)
         if not question:
             raise ValueError('Question not found.')
