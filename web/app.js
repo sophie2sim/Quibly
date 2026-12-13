@@ -1,3 +1,19 @@
+// Each browser tab owns its sign-in. Preserve the first existing shared session once.
+const authStorage = sessionStorage;
+const authKeys = ['quickreplyToken', 'quickreplyRefreshToken', 'quickreplyExpiresAt', 'quickreplyEmail'];
+const sessionUrl = new URL(location.href);
+const startFreshSession = sessionUrl.searchParams.get('newSession') === '1';
+const migrateLegacySession = !startFreshSession && !authStorage.getItem('quickreplyToken') && localStorage.getItem('quickreplyToken');
+for (const key of authKeys) {
+  if (startFreshSession) authStorage.removeItem(key);
+  else if (migrateLegacySession && localStorage.getItem(key)) authStorage.setItem(key, localStorage.getItem(key));
+  localStorage.removeItem(key);
+}
+if (startFreshSession) {
+  sessionUrl.searchParams.delete('newSession');
+  history.replaceState(null, '', sessionUrl.pathname + sessionUrl.search + sessionUrl.hash);
+}
+
 async function readAPIJSON(response) {
   const type = response.headers.get('content-type') || '';
   if (!type.includes('application/json')) {
@@ -15,31 +31,31 @@ const sb = window.QUICKREPLY_SUPABASE || {};
 
 async function supabase(path, options = {}) {
   await refreshCloudSession();
-  const token = localStorage.getItem('quickreplyToken') || sb.anonKey;
+  const token = authStorage.getItem('quickreplyToken') || sb.anonKey;
   const response = await fetch(`${sb.url}/rest/v1/${path}`, { ...options, headers: { apikey: sb.anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
   if (!response.ok) throw new Error((await readAPIJSON(response)).message || 'Supabase request failed');
   return response.status === 204 ? null : readAPIJSON(response);
 }
 
 function setSession(data) {
-  localStorage.setItem('quickreplyToken', data.access_token);
-  if (data.refresh_token) localStorage.setItem('quickreplyRefreshToken', data.refresh_token);
-  if (data.expires_in) localStorage.setItem('quickreplyExpiresAt', String(Date.now() + data.expires_in * 1000));
-  localStorage.setItem('quickreplyEmail', data.user.email);
+  authStorage.setItem('quickreplyToken', data.access_token);
+  if (data.refresh_token) authStorage.setItem('quickreplyRefreshToken', data.refresh_token);
+  if (data.expires_in) authStorage.setItem('quickreplyExpiresAt', String(Date.now() + data.expires_in * 1000));
+  authStorage.setItem('quickreplyEmail', data.user.email);
 }
 
 function currentUserId() {
-  const payload = localStorage.getItem('quickreplyToken').split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  const payload = authStorage.getItem('quickreplyToken').split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
   return JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).sub;
 }
 
 async function refreshCloudSession() {
   if (!cloud) return;
-  const expiry = Number(localStorage.getItem('quickreplyExpiresAt') || 0);
-  if (!localStorage.getItem('quickreplyRefreshToken') || Date.now() < expiry - 60000) return;
-  const response = await fetch(`${sb.url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: sb.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: localStorage.getItem('quickreplyRefreshToken') }) });
+  const expiry = Number(authStorage.getItem('quickreplyExpiresAt') || 0);
+  if (!authStorage.getItem('quickreplyRefreshToken') || Date.now() < expiry - 60000) return;
+  const response = await fetch(`${sb.url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: sb.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: authStorage.getItem('quickreplyRefreshToken') }) });
   const data = await readAPIJSON(response);
-  if (!response.ok) { localStorage.removeItem('quickreplyToken'); localStorage.removeItem('quickreplyRefreshToken'); throw new Error('Your session expired. Please sign in again.'); }
+  if (!response.ok) { authStorage.removeItem('quickreplyToken'); authStorage.removeItem('quickreplyRefreshToken'); throw new Error('Your session expired. Please sign in again.'); }
   setSession(data);
 }
 
@@ -49,16 +65,16 @@ function consumeOAuthHash() {
   const token = values.get('access_token');
   const email = values.get('user') ? JSON.parse(values.get('user')).email : '';
   if (token) {
-    localStorage.setItem('quickreplyToken', token);
-    if (values.get('refresh_token')) localStorage.setItem('quickreplyRefreshToken', values.get('refresh_token'));
-    if (values.get('expires_in')) localStorage.setItem('quickreplyExpiresAt', String(Date.now() + Number(values.get('expires_in')) * 1000));
-    localStorage.setItem('quickreplyEmail', email);
+    authStorage.setItem('quickreplyToken', token);
+    if (values.get('refresh_token')) authStorage.setItem('quickreplyRefreshToken', values.get('refresh_token'));
+    if (values.get('expires_in')) authStorage.setItem('quickreplyExpiresAt', String(Date.now() + Number(values.get('expires_in')) * 1000));
+    authStorage.setItem('quickreplyEmail', email);
     history.replaceState(null, '', location.pathname + location.search);
   }
 }
 
 function authHeaders(extra = {}) {
-  return { ...extra, Authorization: `Bearer ${localStorage.getItem('quickreplyToken') || ''}` };
+  return { ...extra, Authorization: `Bearer ${authStorage.getItem('quickreplyToken') || ''}` };
 }
 
 function showAuth(message = '') {
@@ -70,12 +86,18 @@ function showAuth(message = '') {
   appShell.hidden = true;
   authScreen.hidden = false;
   document.querySelector('#auth-error').textContent = message;
+  document.title = 'Quibly — Event workspaces';
+  document.querySelector('#tab-account').textContent = '';
 }
 
 function showApp(email) {
+  authStorage.setItem('quickreplyEmail', email);
   authScreen.hidden = true;
   appShell.hidden = false;
   document.querySelector('#account-name').textContent = email;
+  document.querySelector('#tab-account').textContent = email;
+  document.querySelector('#tab-account').title = `Signed in in this tab: ${email}`;
+  document.title = `${email.split('@')[0]} · Quibly`;
   document.querySelector('#account-avatar').textContent = email[0].toUpperCase();
   loadWorkspaces();
   openPendingInvite();
@@ -147,7 +169,7 @@ document.querySelector('#auth-form').addEventListener('submit', async event => {
       const response = await fetch(`/api/auth/${authMode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
       data = await readAPIJSON(response);
       if (!response.ok) throw new Error(data.error || 'Could not sign in');
-      localStorage.setItem('quickreplyToken', data.token); localStorage.setItem('quickreplyEmail', data.user.email);
+      authStorage.setItem('quickreplyToken', data.token); authStorage.setItem('quickreplyEmail', data.user.email);
     }
     document.querySelector('#auth-password').value = '';
     showApp(data.user.email);
@@ -160,11 +182,11 @@ document.querySelector('#auth-form').addEventListener('submit', async event => {
 });
 
 document.querySelector('#logout').addEventListener('click', async () => {
-  try { if (cloud) await fetch(`${sb.url}/auth/v1/logout`, { method: 'POST', headers: { apikey: sb.anonKey, Authorization: `Bearer ${localStorage.getItem('quickreplyToken')}` } }); else await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() }); } catch { /* Local sign-out still works offline. */ }
-  localStorage.removeItem('quickreplyToken');
-  localStorage.removeItem('quickreplyRefreshToken');
-  localStorage.removeItem('quickreplyExpiresAt');
-  localStorage.removeItem('quickreplyEmail');
+  try { if (cloud) await fetch(`${sb.url}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: sb.anonKey, Authorization: `Bearer ${authStorage.getItem('quickreplyToken')}` } }); else await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() }); } catch { /* Local sign-out still works offline. */ }
+  authStorage.removeItem('quickreplyToken');
+  authStorage.removeItem('quickreplyRefreshToken');
+  authStorage.removeItem('quickreplyExpiresAt');
+  authStorage.removeItem('quickreplyEmail');
   showAuth();
 });
 
@@ -179,18 +201,18 @@ async function initialize() {
   consumeOAuthHash();
   document.querySelector('#google-signin').hidden = !(cloud && sb.googleEnabled);
   document.querySelector('#auth-divider').hidden = !(cloud && sb.googleEnabled);
-  document.querySelector('#local-note').textContent = cloud ? 'Your event workspaces sync across devices.' : 'Sign in to create or join an event workspace.';
+  document.querySelector('#local-note').textContent = cloud ? 'Each tab can use a different account. Keep this tab open while testing.' : 'Sign in to create or join an event workspace. Each tab has its own account.';
   document.querySelector('#google-signin').addEventListener('click', () => { location.href = `${sb.url}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(new URL('./', location.href).href)}`; });
   setAuthMode('login');
-  const token = localStorage.getItem('quickreplyToken');
+  const token = authStorage.getItem('quickreplyToken');
   if (!token) return showAuth();
   let response;
   try {
     if (cloud) {
       await refreshCloudSession();
-      const freshToken = localStorage.getItem('quickreplyToken');
+      const freshToken = authStorage.getItem('quickreplyToken');
       const userResponse = await fetch(`${sb.url}/auth/v1/user`, { headers: { apikey: sb.anonKey, Authorization: `Bearer ${freshToken}` } });
-      if (!userResponse.ok) { localStorage.removeItem('quickreplyToken'); return showAuth('Your session expired. Please sign in again.'); }
+      if (!userResponse.ok) { authStorage.removeItem('quickreplyToken'); return showAuth('Your session expired. Please sign in again.'); }
       const user = await readAPIJSON(userResponse); return showApp(user.email);
     }
     response = await fetch('/api/auth/me', { headers: authHeaders(), cache: 'no-store' });
@@ -198,8 +220,8 @@ async function initialize() {
     return showAuth('Could not reach Quibly. Start the local server and open http://127.0.0.1:8766.');
   }
   if (response.status === 401) {
-    localStorage.removeItem('quickreplyToken');
-    localStorage.removeItem('quickreplyEmail');
+    authStorage.removeItem('quickreplyToken');
+    authStorage.removeItem('quickreplyEmail');
     return showAuth('Your session expired. Please sign in again.');
   }
   if (!response.ok) return showAuth('Could not load your account. Please try again.');
@@ -241,12 +263,12 @@ async function workspaceAPI(action, payload) {
 }
 
 async function loadWorkspaces() {
-  if (!localStorage.getItem('quickreplyToken') || authScreen.hidden === false || loadingWorkspaces) return;
+  if (!authStorage.getItem('quickreplyToken') || authScreen.hidden === false || loadingWorkspaces) return;
   loadingWorkspaces = true;
   try {
-    const sessionToken = localStorage.getItem('quickreplyToken');
+    const sessionToken = authStorage.getItem('quickreplyToken');
     const data = await workspaceAPI('list');
-    if (authScreen.hidden === false || sessionToken !== localStorage.getItem('quickreplyToken')) return;
+    if (authScreen.hidden === false || sessionToken !== authStorage.getItem('quickreplyToken')) return;
     const changed = JSON.stringify(workspaces) !== JSON.stringify(data.workspaces);
     workspaces = data.workspaces;
     document.querySelector('#sync-label').textContent = 'Up to date';
@@ -279,7 +301,7 @@ async function importKnowledgeLink(workspaceId, url) {
   await refreshCloudSession();
   let response;
   try {
-    response = await fetch(`${sb.url}/functions/v1/import-source`, {method:'POST',headers:{apikey:sb.anonKey,Authorization:`Bearer ${localStorage.getItem('quickreplyToken')}`,'Content-Type':'application/json'},body:JSON.stringify({workspaceId,url})});
+    response = await fetch(`${sb.url}/functions/v1/import-source`, {method:'POST',headers:{apikey:sb.anonKey,Authorization:`Bearer ${authStorage.getItem('quickreplyToken')}`,'Content-Type':'application/json'},body:JSON.stringify({workspaceId,url})});
   } catch { throw new Error('Could not reach the link reader. Deploy the import-source Supabase function, or upload the downloaded file.'); }
   const data = await readAPIJSON(response);
   if (!response.ok) throw new Error(data.error || data.message || 'Could not read this public link. Check that the import-source function is deployed.');
@@ -294,7 +316,7 @@ function actionIcon(kind) {
 }
 function pinnedIds() {
   try {
-    const value = JSON.parse(localStorage.getItem(`quiblyPins:${localStorage.getItem('quickreplyEmail')}`) || '[]');
+    const value = JSON.parse(localStorage.getItem(`quiblyPins:${authStorage.getItem('quickreplyEmail')}`) || '[]');
     return Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string'))] : [];
   } catch { return []; }
 }
@@ -347,7 +369,7 @@ function renderWorkspaces() {
   } else if (activeTab === 'inbox') {
     panel.innerHTML = `<h2>Review & reply</h2><p class="subtitle">Review questions that need a human reply. Published knowledge can answer matching questions automatically with cited passages. Your replies still become saved suggestions for this event.</p>${pending.length ? pending.map(q => `<article class="question-item"><small>${e(q.author)} · ${e(new Date(q.createdAt).toLocaleString())}</small><h3>${e(q.text)}</h3><form data-answer="${e(q.id)}"><label class="field-label" for="draft-${e(q.id)}">${q.suggestion ? 'Suggested draft from a saved answer' : 'Write your first answer'}</label><textarea id="draft-${e(q.id)}" name="answer" rows="3" maxlength="5000" required>${e(draftCache.get(q.id) ?? q.suggestion)}</textarea><button class="primary-button">Approve & send</button></form></article>`).join('') : '<div class="workspace-empty">You’re all caught up. New questions will appear here.</div>'}`;
   } else {
-    const mine = workspace.questions.filter(q => q.author === localStorage.getItem('quickreplyEmail'));
+    const mine = workspace.questions.filter(q => q.author === authStorage.getItem('quickreplyEmail'));
     panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event hosts. Matching published information is answered automatically with a source passage. Other questions go to the hosts.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>${q.answerKind === 'source' ? 'Relevant source passage · automatic' : q.answerKind === 'saved' ? 'Host-approved answer · automatic' : 'Event team'}</small><p class="message-text">${e(q.answer || 'Waiting for an event host to review and reply…')}</p>${sourceCitations(q)}</div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
   }
   if (activeTab === 'inbox') {
@@ -395,7 +417,7 @@ document.querySelector('#app-shell').addEventListener('click', event => {
     if (!workspaces.some(w => w.id === id)) return;
     const next = pins.includes(id) ? pins.filter(value => value !== id) : [...pins, id];
     try {
-      localStorage.setItem(`quiblyPins:${localStorage.getItem('quickreplyEmail')}`, JSON.stringify(next));
+      localStorage.setItem(`quiblyPins:${authStorage.getItem('quickreplyEmail')}`, JSON.stringify(next));
       renderWorkspaces();
     } catch { showToast('Could not save pins. Check your browser storage settings.'); }
   }

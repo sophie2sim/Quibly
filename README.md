@@ -66,3 +66,17 @@ migration. It uses an ephemeral PostgreSQL instance with fixture data:
 ```sh
 deno run --no-config --no-lock --allow-read --allow-env tests/automatic_answers.ts
 ```
+
+## Test multiple accounts on one device
+
+Each browser tab has an independent sign-in. Sign in as a host, select
+**Open another account**, and sign in/register as an attendee in the new tab.
+Use the invite code to join, then ask questions and reply from the host tab.
+Signing out affects that tab's session. Refreshing a tab keeps its account;
+closing the tab ends its browser session (browser session restore may restore it).
+The account email and browser-tab title help distinguish accounts.
+
+Workspace pins still persist per account in this browser. Existing browser-wide
+login data is migrated to the first refreshed tab and cleared from shared storage.
+Use **Open another account** for a fresh sign-in; duplicating a tab may initially
+copy the original session, so use the button for a fresh sign-in instead.
