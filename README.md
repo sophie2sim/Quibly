@@ -80,3 +80,31 @@ Workspace pins still persist per account in this browser. Existing browser-wide
 login data is migrated to the first refreshed tab and cleared from shared storage.
 Use **Open another account** for a fresh sign-in; duplicating a tab may initially
 copy the original session, so use the button for a fresh sign-in instead.
+
+
+## Short answers and answer language
+
+The hosted app can return only the requested facts (for example, `9 AM – 12 PM`)
+with citations, instead of quoting a whole passage. Each account can choose an
+**Answer language** in the top bar for new automatic replies, including replies
+from sources written in another language. Preferences are saved in this browser.
+
+This upgrade uses Gemini's limited free tier and requires a provider key stored
+only in Supabase secrets, the `concise_answers.sql` migration after the current
+`semantic_search.sql`, redeploying both answer/preparation functions, and preparing
+published sources again. Existing chat history is preserved. Follow the exact
+steps in [Knowledge setup, section 5](supabase/KNOWLEDGE_SETUP.md#5-short-answers-and-preferred-answer-language).
+
+
+## Organization-provided AI replies
+
+Hosts can select **Knowledge → Automatic reply style → Conversational AI** for
+natural, cited answers, or keep **Concise answers**. The organization running the
+deployment supplies and funds the Gemini connection; attendees need no AI account,
+key, or payment details. Both styles stay grounded in workspace knowledge.
+
+Run `supabase/workspace_ai.sql` after the previous answer migrations, enable the
+connection in Supabase secrets, redeploy `semantic-search`, and publish the website.
+Organization administrators can set a monthly limit on conversational attempts per
+workspace. This is a request allowance, not a monetary spending cap or a subscription
+payment system. Full setup is in [Knowledge setup, section 6](supabase/KNOWLEDGE_SETUP.md#6-organization-provided-conversational-ai).

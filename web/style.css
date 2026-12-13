@@ -26,3 +26,9 @@
 
 /* Independent account tabs for host/attendee testing */
 .account-test-link{font-size:12px;color:#315f91;text-decoration:none;border:1px solid #d7dfeb;border-radius:7px;padding:8px 10px;white-space:nowrap}.account-test-link:hover{background:#eaf2fb}.account-test-link:focus-visible{outline:3px solid #89b6e8;outline-offset:2px}.tab-account{font-size:12px;color:#59677a;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.topbar-right{flex-wrap:wrap;justify-content:flex-end}.topbar{height:auto;min-height:68px;gap:12px;padding:12px 0}@media(max-width:760px){.topbar{align-items:flex-start}.topbar-right{gap:10px;max-width:70%}.tab-account{max-width:140px}.account-test-link{font-size:12px}}
+
+.answer-language-setting{display:flex;flex-direction:column;gap:4px;font-size:11px;color:#59677a}.answer-language-setting select{max-width:150px;padding:6px 8px;border:1px solid #d7dfeb;border-radius:7px;background:white;color:#38465a;font:inherit;font-size:13px}.answer-language-setting select:focus-visible{outline:3px solid #89b6e8;outline-offset:2px}
+
+.answer-mode-settings{border:1px solid var(--line);border-radius:12px;padding:20px;margin:22px 0}.answer-mode-settings h3{margin:0 0 10px}.answer-mode-settings select{padding:10px;border:1px solid #d7dfeb;border-radius:8px;background:white;color:#38465a;font:inherit;margin:8px 12px 8px 0;max-width:100%}.answer-mode-settings .scan-note{margin:10px 0}.answer-mode-settings select:focus-visible{outline:3px solid #89b6e8;outline-offset:2px}
+
+.answer-status{font-size:13px;line-height:1.6;color:#8b3c24;white-space:pre-wrap;overflow-wrap:anywhere}.answer-status:empty{display:none}.chat-answer .secondary-button{margin-top:8px}

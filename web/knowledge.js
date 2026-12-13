@@ -147,16 +147,28 @@
     const panel=document.querySelector('#event-panel');
     if(panel?.dataset.knowledgeWorkspace===workspaceId)await render({id:workspaceId},panel);
   }
+  async function renderAnswerSettings(workspaceId,panel) {
+    const box=panel.querySelector('[data-answer-settings]');if(!box)return;
+    try {
+      const settings=await config.answerSettings(workspaceId);
+      if(!box.isConnected || panel.dataset.knowledgeWorkspace!==workspaceId)return;
+      box.innerHTML=`<h3>Automatic reply style</h3><p class="scan-note">Choose quick facts or a more natural AI reply. Replies use your published material and the attendee’s selected language.</p><label class="field-label" for="workspace-answer-mode">Reply style</label><select id="workspace-answer-mode"><option value="concise" ${settings.mode==='concise'?'selected':''}>Concise answers</option><option value="conversational" ${settings.mode==='conversational'?'selected':''} ${settings.aiAvailable?'':'disabled'}>Conversational AI</option></select><button type="button" class="secondary-button" data-save-answer-mode>Save reply style</button><p class="scan-note">${settings.aiAvailable?'AI is provided by the organization running Quibly. Attendees do not need an AI account or payment details.':'Conversational AI is available when the organization enables its AI connection.'}</p>${settings.aiAvailable?`<p class="scan-note">Conversational AI attempts this month: ${escape(settings.used)} / ${escape(settings.monthlyLimit)}</p>`:''}<p data-answer-settings-status role="status" aria-live="polite"></p>`;
+    } catch(error) {
+      if(box.isConnected)box.innerHTML=`<h3>Automatic reply style</h3><p class="scan-note">${escape(error.message)}</p>`;
+    }
+  }
   async function render(workspace,panel) {
     const version=++panelVersion;panel.dataset.knowledgeWorkspace=workspace.id;
     panel.innerHTML='<h2>Knowledge</h2><p class="subtitle">Loading event sources…</p>';
     try {
       const {sources}=await config.api('list',workspace.id,{});
       if(version!==panelVersion||!panel.isConnected)return;
-      panel.innerHTML=`<h2>Event knowledge</h2><p class="subtitle">Add the material once. Published sources provide automatic passages and citations when attendees ask matching questions.</p><div class="knowledge-options">${[['text','Paste text','Schedules, policies, or copied notes'],['link','Links','Several public URLs at once'],['image','Images','Read text from photos and screenshots'],['document','Documents','PDF, Word, or text files']].map(([key,title,copy])=>`<button type="button" data-import-kind="${key}"><strong>${title}</strong><span>${copy}</span></button>`).join('')}</div><div class="knowledge-summary"><span>${sources.filter(s=>s.published).length} published · ${sources.filter(s=>!s.published).length} for review</span>${sources.some(s=>!s.published)?'<button type="button" class="secondary-button" data-publish-all>Publish all drafts</button>':''}</div>${sources.length && !sources.some(s=>s.published) ? '<p class="publication-notice">Automatic source replies are not enabled yet. Review your sources, then select Publish source or Publish all drafts.</p>' : ''}<p class="scan-note">Published material can be quoted to any attendee in this event. Review extracted text for accuracy before publishing.</p><div class="source-list">${sources.length?sources.map(source=>{
+      const publishedCount=sources.filter(s=>s.published).length;
+      panel.innerHTML=`<h2>Event knowledge</h2><p class="subtitle">Add the material once. Published sources support automatic answers with citations when attendees ask questions.</p><section class="answer-mode-settings" data-answer-settings><h3>Automatic reply style</h3><p class="scan-note">Loading reply settings…</p></section><div class="knowledge-options">${[['text','Paste text','Schedules, policies, or copied notes'],['link','Links','Several public URLs at once'],['image','Images','Read text from photos and screenshots'],['document','Documents','PDF, Word, or text files']].map(([key,title,copy])=>`<button type="button" data-import-kind="${key}"><strong>${title}</strong><span>${copy}</span></button>`).join('')}</div><div class="knowledge-summary"><span>${publishedCount} published · ${sources.filter(s=>!s.published).length} for review</span>${sources.some(s=>!s.published)?'<button type="button" class="secondary-button" data-publish-all>Publish all drafts</button>':''}</div>${sources.length && !publishedCount ? '<p class="publication-notice">Automatic source replies are not enabled yet. Review your sources, then select Publish source or Publish all drafts.</p>' : ''}${publishedCount?'<div class="knowledge-preparation"><button type="button" class="secondary-button" data-prepare-knowledge>Prepare automatic answers</button><p class="scan-note">Prepare published passages for meaning-based search. This may take a moment for larger sources.</p><p class="knowledge-preparation-status" role="status" aria-live="polite"></p></div>':''}<p class="scan-note">Published material can be quoted to any attendee in this event. Review extracted text for accuracy before publishing.</p><div class="source-list">${sources.length?sources.map(source=>{
         const draft=drafts.get(`${workspace.id}:${source.id}`)||source;
         return `<details class="source-card" data-source="${escape(source.id)}"><summary><span>${escape(source.title)}</span><small>${source.published?'Published':'For review'} · ${escape(source.kind)}</small></summary><label class="field-label">Source title<input data-source-title maxlength="200" value="${escape(draft.title)}"></label><label class="field-label">Extracted text<textarea data-source-content rows="8" maxlength="100000">${escape(draft.content)}</textarea></label>${source.url?`<p class="source-reference">${escape(source.url)}</p>`:''}<div class="source-actions"><button type="button" class="secondary-button" data-source-save="${source.id}">Save text</button><button type="button" class="primary-button" data-source-publish="${source.id}" data-next-published="${!source.published}">${source.published?'Unpublish':'Publish source'}</button><button type="button" class="source-delete" data-source-delete="${source.id}">Remove</button></div></details>`;
       }).join(''):'<div class="workspace-empty">Start with a few links, documents, images, or pasted notes.</div>'}</div><p class="knowledge-action-error" role="alert"></p>`;
+      void renderAnswerSettings(workspace.id,panel);
       panel.oninput=event=>{
         const card=event.target.closest('[data-source]');if(!card)return;
         drafts.set(`${workspace.id}:${card.dataset.source}`,{title:card.querySelector('[data-source-title]').value,content:card.querySelector('[data-source-content]').value});
@@ -166,6 +178,20 @@
         if(button.dataset.importKind){open(workspace,button.dataset.importKind);return;}
         button.disabled=true;
         try {
+          if(button.hasAttribute('data-save-answer-mode')) {
+            const mode=panel.querySelector('#workspace-answer-mode').value;
+            await config.answerSettings(workspace.id,mode);
+            await renderAnswerSettings(workspace.id,panel);
+            panel.querySelector('[data-answer-settings-status]').textContent='Reply style saved for new questions.';
+            return;
+          }
+          if(button.hasAttribute('data-prepare-knowledge')) {
+            const status=panel.querySelector('.knowledge-preparation-status');
+            status.textContent='Preparing published passages…';
+            const result=await config.prepare(workspace.id,message=>{if(status)status.textContent=message;});
+            status.textContent=`Ready! Prepared ${result.processed} passages. Meaning-based search is ready for this workspace.`;
+            return;
+          }
           if(button.hasAttribute('data-publish-all')) {
             for(const source of sources.filter(s=>!s.published)) {
               const draft=drafts.get(`${workspace.id}:${source.id}`)||source;

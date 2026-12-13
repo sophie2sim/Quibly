@@ -92,6 +92,7 @@ function showAuth(message = '') {
 
 function showApp(email) {
   authStorage.setItem('quickreplyEmail', email);
+  restoreAnswerLanguage();
   authScreen.hidden = true;
   appShell.hidden = false;
   document.querySelector('#account-name').textContent = email;
@@ -241,6 +242,8 @@ let workspaceMode = 'create';
 let loadingWorkspaces = false;
 const content = document.querySelector('#workspace-content');
 const draftCache = new Map();
+const answerFeedback = new Map();
+const answerRetries = new Set();
 const e = escapeHTML;
 
 async function workspaceAPI(action, payload) {
@@ -308,6 +311,79 @@ async function importKnowledgeLink(workspaceId, url) {
   return data;
 }
 
+async function invokeKnowledgeFunction(name, payload) {
+  if (!cloud) throw new Error('Semantic search requires the hosted Supabase setup.');
+  await refreshCloudSession();
+  const response = await fetch(`${sb.url}/functions/v1/${name}`, {
+    method: 'POST',
+    headers: { apikey: sb.anonKey, Authorization: `Bearer ${authStorage.getItem('quickreplyToken')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await readAPIJSON(response);
+  if (!response.ok) throw new Error(data.error || data.message || `${name} failed.`);
+  return data;
+}
+
+async function prepareKnowledge(workspaceId, onProgress = () => {}) {
+  let processed = 0, pending = 1, rounds = 0, status = null;
+  while (pending > 0 && rounds < 60) {
+    status = await invokeKnowledgeFunction('prepare-knowledge', { workspaceId });
+    processed += status.processed || 0;
+    pending = status.pending || 0;
+    rounds++;
+    onProgress(`Prepared ${processed} passages · ${pending} remaining`);
+    if (!status.processed && pending > 0) throw new Error('Preparation made no progress. Check the Supabase Edge Function logs and try again.');
+  }
+  if (pending > 0) throw new Error(`Prepared ${processed} passages, but ${pending} remain. Click prepare again to continue.`);
+  return { processed, ...(status || {}) };
+}
+
+function languageStorageKey() { return `quiblyAnswerLanguage:${authStorage.getItem('quickreplyEmail')}`; }
+function preferredAnswerLanguage() { return document.querySelector('#answer-language').value || 'en'; }
+function restoreAnswerLanguage() {
+  const select = document.querySelector('#answer-language');
+  let language = 'en';
+  try { language = localStorage.getItem(languageStorageKey()) || 'en'; } catch {}
+  select.value = [...select.options].some(option => option.value === language) ? language : 'en';
+  select.disabled = !cloud;
+  if (!cloud) select.title = 'Translated automatic answers require the hosted Supabase setup.';
+}
+document.querySelector('#answer-language').addEventListener('change', () => {
+  try {
+    localStorage.setItem(languageStorageKey(), preferredAnswerLanguage());
+    showToast('Answer language saved for new automatic replies');
+  } catch { showToast('Language changed for this tab, but could not be saved in this browser.'); }
+});
+
+async function semanticSearchQuestion(workspaceId, questionId) {
+  if (!cloud || !questionId) return null;
+  return invokeKnowledgeFunction('semantic-search', { workspaceId, questionId, language: preferredAnswerLanguage() });
+}
+
+function automaticAnswerMessage(result) {
+  return ({sources_unpublished:'The event information has not been published yet. An event host needs to publish its sources.',
+    no_match:'Automatic search found no source passages. Ask an event host to check the published sources and prepare automatic answers.',
+    no_supported_answer:'Automatic answers could not confirm this from the published information. An event host can still reply.',
+    invalid_evidence:'An answer was found, but its supporting quotation could not be verified. An event host can still reply.',
+    not_applied:'The information changed while answering. Try automatic answers again.'})[result?.status] || '';
+}
+async function retryAutomaticAnswer(workspaceId,questionId) {
+  const key=`${workspaceId}:${questionId}`;
+  if(answerRetries.has(key))return;
+  answerRetries.add(key);answerFeedback.set(key,'Checking published event information…');renderWorkspaces();
+  try {
+    const result=await semanticSearchQuestion(workspaceId,questionId);
+    answerFeedback.set(key,automaticAnswerMessage(result));
+    await loadWorkspaces();
+  } catch(error) {answerFeedback.set(key,error.message);}
+  finally {answerRetries.delete(key);renderWorkspaces();}
+}
+function answerRetryControls(workspace,question) {
+  if(!cloud || question.answer)return '';
+  const key=`${workspace.id}:${question.id}`;
+  return `<p class="answer-status" role="status">${e(answerFeedback.get(key) || '')}</p><button type="button" class="secondary-button" data-retry-answer="${e(question.id)}" data-retry-workspace="${e(workspace.id)}" ${answerRetries.has(key)?'disabled':''}>${answerRetries.has(key)?'Checking…':'Try automatic answer again'}</button>`;
+}
+
 function canHost(workspace) { return Boolean(workspace?.isOwner || workspace?.isHost); }
 function actionIcon(kind) {
   return kind === 'edit'
@@ -367,14 +443,14 @@ function renderWorkspaces() {
   } else if (activeTab === 'faq') {
     panel.innerHTML = `<h2>Frequently asked questions</h2><p class="subtitle">Approved answers appear here after 8 matching questions from at least 2 people.</p>${workspace.faqs.length ? workspace.faqs.map(f => `<article class="faq-item"><span class="status-pill">Asked ${f.count} times</span><h3>${e(f.question)}</h3><p class="message-text">${e(f.answer)}</p></article>`).join('') : '<div class="workspace-empty">No FAQs yet. Repeated attendee questions with approved answers will appear here.</div>'}`;
   } else if (activeTab === 'inbox') {
-    panel.innerHTML = `<h2>Review & reply</h2><p class="subtitle">Review questions that need a human reply. Published knowledge can answer matching questions automatically with cited passages. Your replies still become saved suggestions for this event.</p>${pending.length ? pending.map(q => `<article class="question-item"><small>${e(q.author)} · ${e(new Date(q.createdAt).toLocaleString())}</small><h3>${e(q.text)}</h3><form data-answer="${e(q.id)}"><label class="field-label" for="draft-${e(q.id)}">${q.suggestion ? 'Suggested draft from a saved answer' : 'Write your first answer'}</label><textarea id="draft-${e(q.id)}" name="answer" rows="3" maxlength="5000" required>${e(draftCache.get(q.id) ?? q.suggestion)}</textarea><button class="primary-button">Approve & send</button></form></article>`).join('') : '<div class="workspace-empty">You’re all caught up. New questions will appear here.</div>'}`;
+    panel.innerHTML = `<h2>Review & reply</h2><p class="subtitle">Review questions that need a human reply. Published knowledge can answer questions automatically with source citations. Your replies still become saved suggestions for this event.</p>${pending.length ? pending.map(q => `<article class="question-item"><small>${e(q.author)} · ${e(new Date(q.createdAt).toLocaleString())}</small><h3>${e(q.text)}</h3><form data-answer="${e(q.id)}"><label class="field-label" for="draft-${e(q.id)}">${q.suggestion ? 'Suggested draft from a saved answer' : 'Write your first answer'}</label><textarea id="draft-${e(q.id)}" name="answer" rows="3" maxlength="5000" required>${e(draftCache.get(q.id) ?? q.suggestion)}</textarea><button class="primary-button">Approve & send</button></form></article>`).join('') : '<div class="workspace-empty">You’re all caught up. New questions will appear here.</div>'}`;
   } else {
     const mine = workspace.questions.filter(q => q.author === authStorage.getItem('quickreplyEmail'));
-    panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event hosts. Matching published information is answered automatically with a source passage. Other questions go to the hosts.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>${q.answerKind === 'source' ? 'Relevant source passage · automatic' : q.answerKind === 'saved' ? 'Host-approved answer · automatic' : 'Event team'}</small><p class="message-text">${e(q.answer || 'Waiting for an event host to review and reply…')}</p>${sourceCitations(q)}</div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
+    panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event hosts. Automatic replies give just the relevant facts in your selected answer language, with source citations. Other questions go to the hosts.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>${q.answerKind === 'source' ? 'Source-based answer · automatic' : q.answerKind === 'saved' ? 'Host-approved answer · automatic' : 'Event team'}</small><p class="message-text" dir="auto">${e(q.answer || 'Waiting for an event host to review and reply…')}</p>${sourceCitations(q)}${answerRetryControls(workspace,q)}</div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
   }
   if (activeTab === 'inbox') {
     const automatic = workspace.questions.filter(q => ['source', 'saved'].includes(q.answerKind));
-    if (automatic.length) panel.insertAdjacentHTML('beforeend', `<details class="automatic-history"><summary>Automatically answered (${automatic.length})</summary>${automatic.map(q=>`<article class="question-item"><h3>${e(q.text)}</h3><p class="message-text">${e(q.answer)}</p>${sourceCitations(q)}</article>`).join('')}</details>`);
+    if (automatic.length) panel.insertAdjacentHTML('beforeend', `<details class="automatic-history"><summary>Automatically answered (${automatic.length})</summary>${automatic.map(q=>`<article class="question-item"><h3>${e(q.text)}</h3><p class="message-text" dir="auto">${e(q.answer)}</p>${sourceCitations(q)}</article>`).join('')}</details>`);
   }
 }
 
@@ -421,6 +497,7 @@ document.querySelector('#app-shell').addEventListener('click', event => {
       renderWorkspaces();
     } catch { showToast('Could not save pins. Check your browser storage settings.'); }
   }
+  if (target.dataset.retryAnswer) {void retryAutomaticAnswer(target.dataset.retryWorkspace,target.dataset.retryAnswer);return;}
   if (target.dataset.cohostUser) updateCohost(target);
   if (target.dataset.edit) openEditWorkspace(target.dataset.edit);
   if (target.dataset.share) {
@@ -440,14 +517,31 @@ content.addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target; const button = form.querySelector('button'); button.disabled = true;
   const questionId = form.dataset.answer;
+  const workspaceId = selectedId;
   try {
-    const result = await workspaceAPI(questionId ? 'answer' : 'ask', {workspaceId: selectedId, ...(questionId ? {questionId, answer: form.elements.answer.value} : {text: form.elements.text.value})});
-    draftCache.delete(questionId || `ask-${selectedId}`);
+    const result = await workspaceAPI(questionId ? 'answer' : 'ask', {workspaceId, ...(questionId ? {questionId, answer: form.elements.answer.value} : {text: form.elements.text.value})});
+    draftCache.delete(questionId || `ask-${workspaceId}`);
+    let searchResult = null, answerError = '';
+    if (!questionId && cloud) {
+      const submitted = result.workspace?.questions?.slice(-1)[0];
+      if (submitted?.id) {
+        try {
+          searchResult = await semanticSearchQuestion(workspaceId, submitted.id);
+          answerFeedback.set(`${workspaceId}:${submitted.id}`,automaticAnswerMessage(searchResult));
+        } catch (error) {
+          answerError = error.message;
+          answerFeedback.set(`${workspaceId}:${submitted.id}`,answerError);
+        }
+      }
+    }
     await loadWorkspaces(); renderWorkspaces();
-    showToast(questionId ? 'Reply sent and saved for this event' : result.workspace?.questions?.slice(-1)[0]?.answer ? 'Answered automatically from event information' : 'Sent to hosts: no clear answer found in published information');
+    const latest = workspaces.find(w => w.id === workspaceId)?.questions?.slice(-1)[0];
+    showToast(questionId ? 'Reply sent and saved for this event' : answerError ||
+      (latest?.answer || searchResult?.status === 'answered' ? 'Answered from event information' : 'Sent to hosts: no supported answer found'));
   } catch (error) { showToast(error.message); }
   finally { button.disabled = false; }
 });
+
 async function updateCohost(button) {
   const workspaceId = selectedId;
   const userId = button.dataset.cohostUser;
@@ -512,5 +606,5 @@ QuiblyInvites.init(code => {
   document.querySelector('#submit-workspace').focus();
 });
 window.addEventListener('quibly:invite', openPendingInvite);
-QuiblyKnowledge.configure({api:knowledgeAPI,importLink:importKnowledgeLink,changed:loadWorkspaces});
+QuiblyKnowledge.configure({api:knowledgeAPI,importLink:importKnowledgeLink,prepare:prepareKnowledge,answerSettings:(workspaceId,mode)=>invokeKnowledgeFunction('semantic-search',{action:'settings',workspaceId,...(mode?{mode}:{})}),changed:loadWorkspaces});
 initialize();
