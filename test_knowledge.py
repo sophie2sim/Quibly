@@ -74,4 +74,48 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(updated['answerKind'],'host')
         self.assertEqual(updated['citations'],[])
 
+    def test_natural_question_phrasing_matches_event_facts(self):
+        source=self.add(content="""Saturday, December 12, 2026. 9 AM–1 PM Pacific.
+
+Location: US Badminton Academy, 4569 Las Positas Rd, Livermore.
+
+Competitive Doubles is capped at 32 players (16 pairs).
+
+Bring your own rackets and warm-up shuttlecocks.
+
+Only white non-marking footwear is permitted. Black-soled shoes are prohibited.
+
+Registration deadline: December 9, 2026 at 11:59 PM Pacific.""")
+        self.call('knowledge_update',sourceId=source['id'],published=True)
+        for question,expected in [('What time does the tournament start?','9 AM'),('Where is the venue?','4569'),
+            ('How many players can compete in doubles?','32'),('Do I need to bring a racket?','rackets'),
+            ('Can I wear black shoes?','prohibited'),('When does sign-up close?','December 9')]:
+            with self.subTest(question=question):
+                result=self.call('ask',self.member,text=question)['workspace']['questions'][-1]
+                self.assertIn(expected,result['answer'])
+                self.assertEqual(result['answerKind'],'source')
+        for question in ['How much does registration cost?','Is lunch free?','What is the refund policy?']:
+            with self.subTest(question=question):
+                result=self.call('ask',self.member,text=question)['workspace']['questions'][-1]
+                self.assertEqual(result['answer'],'')
+
+    def test_publishing_resolves_waiting_questions_but_not_unknown_questions(self):
+        waiting=self.call('ask',self.member,text='What time does it start?')['workspace']['questions'][-1]
+        unknown=self.call('ask',self.member,text='What is the refund policy?')['workspace']['questions'][-1]
+        source=self.add(content='The event schedule is 9 AM to 1 PM.')
+        self.call('knowledge_update',sourceId=source['id'],published=True)
+        questions=self.call('list',self.member)['workspaces'][0]['questions']
+        self.assertIn('9 AM',next(q for q in questions if q['id']==waiting['id'])['answer'])
+        self.assertEqual(next(q for q in questions if q['id']==unknown['id'])['answer'],'')
+
+    def test_approved_answers_are_reused_and_resolve_waiting_repeats(self):
+        first=self.call('ask',self.member,text='Where is the event?')['workspace']['questions'][-1]
+        repeat=self.call('ask',self.member,text='Where is the event?')['workspace']['questions'][-1]
+        self.call('answer',questionId=first['id'],answer='The Main Hall.')
+        questions=self.call('list',self.member)['workspaces'][0]['questions']
+        self.assertEqual(next(q for q in questions if q['id']==repeat['id'])['answer'],'The Main Hall.')
+        automatic=self.call('ask',self.member,text='Where is the venue?')['workspace']['questions'][-1]
+        self.assertEqual(automatic['answer'],'The Main Hall.')
+        self.assertEqual(automatic['answerKind'],'saved')
+
 if __name__=='__main__':unittest.main()

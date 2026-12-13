@@ -50,3 +50,19 @@ For existing Supabase projects, run `supabase/knowledge.sql` and deploy the
 the complete `supabase/workspaces.sql`, then deploy the function for public links.
 
 Run all backend behavior checks with `python3 -m unittest -v test_workspaces.py test_knowledge.py`.
+
+## Automatic-answer matching update
+
+For existing Supabase installations, run `supabase/automatic_answers.sql` once.
+Published material answers common natural phrasing with cited passages. Approved
+host answers are reused automatically for repeats. Publishing a source retries
+waiting questions; only questions without a clear answer stay in the host inbox.
+Uploads marked **For review** must be published before they can answer attendees.
+
+The database regression test reproduces the older matching failure, upgrades an
+existing schema, verifies automatic replies and isolation, and reapplies the
+migration. It uses an ephemeral PostgreSQL instance with fixture data:
+
+```sh
+deno run --no-config --no-lock --allow-read --allow-env tests/automatic_answers.ts
+```

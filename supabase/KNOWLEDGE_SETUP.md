@@ -4,8 +4,8 @@ Quibly's Knowledge tab accepts pasted text, batches of public links, images, and
 documents. It extracts text into review drafts. Hosts publish the sources, then
 new attendee questions can receive matching passages with source citations.
 There is no paid AI provider or AI key. Matching is keyword-based, not generative
-or semantic question answering. Questions without a matching published passage
-stay in the host inbox for a human reply.
+or semantic question answering. Host-approved answers are reused for repeated or equivalent questions. Questions
+without a clear source match or approved answer stay in the host inbox.
 
 ## 1. Install the database update
 
@@ -24,6 +24,20 @@ reapplying setup; older standalone migrations can replace the newer projections.
 Text, image, and file imports work after this database step. Links additionally
 need the function in the next step, because GitHub Pages cannot fetch arbitrary
 websites on behalf of visitors.
+
+## Update an already configured project
+
+If you installed Knowledge before the automatic-matching update, run
+[`automatic_answers.sql`](automatic_answers.sql) once in Supabase SQL Editor.
+It rebuilds matching terms for existing published sources and retries unanswered
+questions. You do not need to re-import files or redeploy the link reader.
+Sources must show **Published**; items marked **For review** remain private drafts.
+
+Matching recognizes common event phrasing (time/start, venue/address,
+players/people, shoes/footwear) and skips conversational filler. Time and venue
+queries require supporting evidence in the passage. Host-approved answers are
+reused automatically, within the same event. This remains deterministic source
+matching, not a general language model.
 
 ## 2. Deploy the public link reader
 
@@ -89,8 +103,9 @@ attendees. Hosts can see source-answered questions in the inbox's
   code from the libraries' CDNs; it needs an internet connection.
 - Removing or unpublishing a source stops it from answering future questions.
   Earlier chat messages keep their historical answers/citations.
-- Source publication does not retroactively answer pending questions. New
-  questions use the currently published source set.
+- Publishing or updating a published source retries waiting questions in the
+  same event. Approving an answer also resolves waiting repeats of that question.
+  Historical replies are not rewritten.
 - Local Python mode supports text, images, documents, and source-based answers.
   Public-link fetching uses the hosted Supabase function. Empty local config and
   cloud config use separate accounts/data, as before.

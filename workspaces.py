@@ -2,7 +2,7 @@
 import re
 import secrets
 import uuid
-from knowledge import manage_sources, relevant_passage
+from knowledge import manage_sources, relevant_passage, retry_waiting_questions
 from datetime import datetime, timezone
 
 FAQ_THRESHOLD = 8
@@ -76,7 +76,10 @@ def operate(state, user, action, payload):
     if not workspace:
         raise PermissionError('Workspace unavailable. Join with an invite code first.')
     if action.startswith('knowledge_'):
-        return manage_sources(workspace, is_host(workspace, user_id), action, payload)
+        result = manage_sources(workspace, is_host(workspace, user_id), action, payload)
+        if action == 'knowledge_update' and result.get('source', {}).get('published'):
+            retry_waiting_questions(workspace)
+        return result
     if action == 'set_cohost':
         if workspace['ownerId'] != user_id:
             raise PermissionError('Only the creator can manage co-hosts.')
@@ -129,6 +132,7 @@ def operate(state, user, action, payload):
         question['citations'] = []
         question['answeredAt'] = datetime.now(timezone.utc).isoformat()
         next(t for t in workspace['topics'] if t['id'] == question['topicId'])['answer'] = answer
+        retry_waiting_questions(workspace)
     else:
         raise ValueError('Unknown workspace action.')
     return {'workspace': public_workspace(workspace, user_id)}

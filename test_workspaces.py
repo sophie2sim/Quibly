@@ -30,14 +30,15 @@ class WorkspaceTests(unittest.TestCase):
         self.join(self.b)
         self.assertEqual(self.call(self.b, 'list')['workspaces'][0]['questions'], [])
 
-    def test_saved_answers_are_private_drafts_and_event_scoped(self):
+    def test_approved_answers_reply_automatically_and_stay_event_scoped(self):
         self.join(self.a)
         q = self.ask(self.a)['questions'][0]
         self.call(self.owner, 'answer', questionId=q['id'], answer='Main hall')
         self.ask(self.a, 'WHERE is the event!!!')
         owner_view = self.call(self.owner, 'list')['workspaces'][0]
         self.assertEqual(owner_view['questions'][-1]['suggestion'], 'Main hall')
-        self.assertEqual(owner_view['questions'][-1]['answer'], '')
+        self.assertEqual(owner_view['questions'][-1]['answer'], 'Main hall')
+        self.assertEqual(owner_view['questions'][-1]['answerKind'], 'saved')
         self.assertNotIn('suggestion', self.call(self.a, 'list')['workspaces'][0]['questions'][-1])
         second = self.call(self.owner, 'create', name='Other')['workspace']
         isolated = operate(self.state, self.owner, 'ask', {'workspaceId':second['id'], 'text':q['text']})['workspace']
