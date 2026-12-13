@@ -257,6 +257,35 @@ async function loadWorkspaces() {
   } finally { loadingWorkspaces = false; }
 }
 
+function sourceCitations(question) {
+  if (!Array.isArray(question.citations) || !question.citations.length) return '';
+  return `<div class="answer-citations">Source: ${question.citations.map(source => {
+    let url = '';
+    try { const parsed = new URL(source.url); if (parsed.protocol === 'https:') url = parsed.href; } catch {}
+    return url ? `<a href="${e(url)}" target="_blank" rel="noopener noreferrer">${e(source.title)}</a>` : `<span>${e(source.title)}</span>`;
+  }).join(', ')}</div>`;
+}
+async function knowledgeAPI(action, workspaceId, payload) {
+  if (!cloud) return workspaceAPI(`knowledge_${action}`, {workspaceId, ...payload});
+  try {
+    return await supabase('rpc/quibly_knowledge', {method:'POST', body:JSON.stringify({p_action:action,p_workspace_id:workspaceId,p_payload:payload})});
+  } catch(error) {
+    if (/quibly_knowledge|schema cache/i.test(error.message)) throw new Error('Knowledge setup is missing. Run supabase/knowledge.sql in your Supabase SQL Editor.');
+    throw error;
+  }
+}
+async function importKnowledgeLink(workspaceId, url) {
+  if (!cloud) throw new Error('Link importing needs the hosted Supabase importer. You can paste text or upload the downloaded document here.');
+  await refreshCloudSession();
+  let response;
+  try {
+    response = await fetch(`${sb.url}/functions/v1/import-source`, {method:'POST',headers:{apikey:sb.anonKey,Authorization:`Bearer ${localStorage.getItem('quickreplyToken')}`,'Content-Type':'application/json'},body:JSON.stringify({workspaceId,url})});
+  } catch { throw new Error('Could not reach the link reader. Deploy the import-source Supabase function, or upload the downloaded file.'); }
+  const data = await readAPIJSON(response);
+  if (!response.ok) throw new Error(data.error || data.message || 'Could not read this public link. Check that the import-source function is deployed.');
+  return data;
+}
+
 function canHost(workspace) { return Boolean(workspace?.isOwner || workspace?.isHost); }
 function actionIcon(kind) {
   return kind === 'edit'
@@ -304,20 +333,26 @@ function renderWorkspaces() {
   }
   const host = canHost(workspace);
   if (host && activeTab === 'chat') activeTab = 'inbox';
-  if (!host && ['inbox', 'team'].includes(activeTab)) activeTab = 'chat';
+  if (!host && ['inbox', 'team', 'knowledge'].includes(activeTab)) activeTab = 'chat';
   if (!workspace.isOwner && activeTab === 'team') activeTab = host ? 'inbox' : 'chat';
   const pending = workspace.questions.filter(q => !q.answer);
-  content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">${host ? (workspace.isOwner ? 'YOUR EVENT' : 'CO-HOSTING') : 'EVENT WORKSPACE'}</div><div class="workspace-title-row"><h1>${e(workspace.name)}</h1>${canHost(workspace) ? `<button type="button" class="workspace-action" data-edit="${e(workspace.id)}" aria-label="Edit workspace" title="Edit workspace">${actionIcon('edit')}</button>` : ''}</div><p class="subtitle">${e(workspace.description)}</p></div>${host ? `<div class="invite-box">Invite code <strong>${e(workspace.code)}</strong><small>Share this code with attendees</small><button type="button" class="secondary-button share-invite" data-share="${e(workspace.id)}">Show QR code</button></div>` : ''}</section><div class="workspace-tabs" role="tablist" aria-label="Workspace tabs">${[...(host ? [['inbox',`Host inbox (${pending.length})`]] : [['chat','Chat']]),['faq','FAQ'],...(workspace.isOwner ? [['team','Co-hosts']] : [])].map(([key,label]) => `<button role="tab" aria-selected="${activeTab === key}" data-tab="${key}" class="${activeTab === key ? 'selected' : ''}">${e(label)}</button>`).join('')}</div><section class="event-panel" id="event-panel"></section>`;
+  content.innerHTML = `<section class="page-heading"><div><div class="eyebrow">${host ? (workspace.isOwner ? 'YOUR EVENT' : 'CO-HOSTING') : 'EVENT WORKSPACE'}</div><div class="workspace-title-row"><h1>${e(workspace.name)}</h1>${canHost(workspace) ? `<button type="button" class="workspace-action" data-edit="${e(workspace.id)}" aria-label="Edit workspace" title="Edit workspace">${actionIcon('edit')}</button>` : ''}</div><p class="subtitle">${e(workspace.description)}</p></div>${host ? `<div class="invite-box">Invite code <strong>${e(workspace.code)}</strong><small>Share this code with attendees</small><button type="button" class="secondary-button share-invite" data-share="${e(workspace.id)}">Show QR code</button></div>` : ''}</section><div class="workspace-tabs" role="tablist" aria-label="Workspace tabs">${[...(host ? [['inbox',`Host inbox (${pending.length})`],['knowledge','Knowledge']] : [['chat','Chat']]),['faq','FAQ'],...(workspace.isOwner ? [['team','Co-hosts']] : [])].map(([key,label]) => `<button role="tab" aria-selected="${activeTab === key}" data-tab="${key}" class="${activeTab === key ? 'selected' : ''}">${e(label)}</button>`).join('')}</div><section class="event-panel" id="event-panel"></section>`;
   const panel = document.querySelector('#event-panel');
-  if (activeTab === 'team') {
+  if (activeTab === 'knowledge') {
+    QuiblyKnowledge.render(workspace, panel);
+  } else if (activeTab === 'team') {
     panel.innerHTML = `<h2>Co-hosts</h2><p class="subtitle">Ask someone to join with the event invite code, then make them a co-host below. Co-hosts can read and answer all attendee questions, edit event details, and share invites. Only you can change co-host roles.</p>${Array.isArray(workspace.members) ? `<div class="host-members">${workspace.members.map(member => `<div class="host-member"><div><strong>${e(member.email)}</strong><small>${member.role === 'owner' ? 'Creator' : member.role === 'cohost' ? 'Co-host' : 'Attendee'}</small></div>${member.role === 'owner' ? '' : `<button type="button" class="secondary-button" data-cohost-user="${e(member.id)}" data-cohost-enable="${member.role !== 'cohost'}">${member.role === 'cohost' ? 'Remove co-host' : 'Make co-host'}</button>`}</div>`).join('')}</div>` : '<p class="workspace-empty">Co-host setup is not enabled for this workspace database yet.</p>'}`;
   } else if (activeTab === 'faq') {
     panel.innerHTML = `<h2>Frequently asked questions</h2><p class="subtitle">Approved answers appear here after 8 matching questions from at least 2 people.</p>${workspace.faqs.length ? workspace.faqs.map(f => `<article class="faq-item"><span class="status-pill">Asked ${f.count} times</span><h3>${e(f.question)}</h3><p class="message-text">${e(f.answer)}</p></article>`).join('') : '<div class="workspace-empty">No FAQs yet. Repeated attendee questions with approved answers will appear here.</div>'}`;
   } else if (activeTab === 'inbox') {
-    panel.innerHTML = `<h2>Review & reply</h2><p class="subtitle">Approve each reply before it reaches the attendee. Your answers become saved suggestions for this event.</p>${pending.length ? pending.map(q => `<article class="question-item"><small>${e(q.author)} · ${e(new Date(q.createdAt).toLocaleString())}</small><h3>${e(q.text)}</h3><form data-answer="${e(q.id)}"><label class="field-label" for="draft-${e(q.id)}">${q.suggestion ? 'Suggested draft from a saved answer' : 'Write your first answer'}</label><textarea id="draft-${e(q.id)}" name="answer" rows="3" maxlength="5000" required>${e(draftCache.get(q.id) ?? q.suggestion)}</textarea><button class="primary-button">Approve & send</button></form></article>`).join('') : '<div class="workspace-empty">You’re all caught up. New questions will appear here.</div>'}`;
+    panel.innerHTML = `<h2>Review & reply</h2><p class="subtitle">Review questions that need a human reply. Published knowledge can answer matching questions automatically with cited passages. Your replies still become saved suggestions for this event.</p>${pending.length ? pending.map(q => `<article class="question-item"><small>${e(q.author)} · ${e(new Date(q.createdAt).toLocaleString())}</small><h3>${e(q.text)}</h3><form data-answer="${e(q.id)}"><label class="field-label" for="draft-${e(q.id)}">${q.suggestion ? 'Suggested draft from a saved answer' : 'Write your first answer'}</label><textarea id="draft-${e(q.id)}" name="answer" rows="3" maxlength="5000" required>${e(draftCache.get(q.id) ?? q.suggestion)}</textarea><button class="primary-button">Approve & send</button></form></article>`).join('') : '<div class="workspace-empty">You’re all caught up. New questions will appear here.</div>'}`;
   } else {
     const mine = workspace.questions.filter(q => q.author === localStorage.getItem('quickreplyEmail'));
-    panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event hosts. Common answers are shared in FAQ.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>Event team</small><p class="message-text">${e(q.answer || 'Waiting for an event host to review and reply…')}</p></div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
+    panel.innerHTML = `<h2>Chat with the event team</h2><p class="subtitle">Your questions and replies are private to you and the event hosts. Matching published information is answered automatically with a source passage. Other questions go to the hosts.</p><div class="chat-history">${mine.length ? mine.map(q => `<article class="chat-thread"><div class="chat-question"><small>You · ${e(new Date(q.createdAt).toLocaleString())}</small><p class="message-text">${e(q.text)}</p></div><div class="chat-answer"><small>${q.answerKind === 'source' ? 'Relevant source passage · automatic' : 'Event team'}</small><p class="message-text">${e(q.answer || 'Waiting for an event host to review and reply…')}</p>${sourceCitations(q)}</div></article>`).join('') : '<div class="workspace-empty">Ask about schedules, location, tickets, or anything else about this event.</div>'}</div><form id="ask-form" class="ask-form"><label class="field-label" for="chat-question">Your question</label><textarea id="chat-question" name="text" rows="2" maxlength="500" placeholder="Ask a question about this event…" required>${e(draftCache.get(`ask-${workspace.id}`) || '')}</textarea><button class="primary-button">Send question →</button></form>`;
+  }
+  if (activeTab === 'inbox') {
+    const automatic = workspace.questions.filter(q => q.answerKind === 'source');
+    if (automatic.length) panel.insertAdjacentHTML('beforeend', `<details class="automatic-history"><summary>Automatically answered (${automatic.length})</summary>${automatic.map(q=>`<article class="question-item"><h3>${e(q.text)}</h3><p class="message-text">${e(q.answer)}</p>${sourceCitations(q)}</article>`).join('')}</details>`);
   }
 }
 
@@ -455,4 +490,5 @@ QuiblyInvites.init(code => {
   document.querySelector('#submit-workspace').focus();
 });
 window.addEventListener('quibly:invite', openPendingInvite);
+QuiblyKnowledge.configure({api:knowledgeAPI,importLink:importKnowledgeLink,changed:loadWorkspaces});
 initialize();

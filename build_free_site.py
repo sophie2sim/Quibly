@@ -3,7 +3,7 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-FILES = ('index.html', 'style.css', 'app.js', 'supabase-config.js', 'setup.html', 'invites.js')
+FILES = ('index.html', 'style.css', 'app.js', 'supabase-config.js', 'setup.html', 'invites.js', 'knowledge.js')
 
 
 def build():

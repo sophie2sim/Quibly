@@ -36,3 +36,17 @@ For an existing Supabase project, run `supabase/cohosts.sql` in SQL Editor once
 (or run the updated full `supabase/workspaces.sql`). It preserves existing events,
 questions, answers, and memberships. New projects can run the full workspace setup.
 Local mode supports the same roles after restarting `server.py`.
+
+## Host Knowledge and automatic source passages
+
+Hosts can add **pasted text**, **several public links**, **images**, or **documents**
+in the **Knowledge** tab. Imports are drafts for review. Publish them to enable
+automatic, cited passages for matching new attendee questions; questions without
+a match go to the host inbox. This uses source text, not a paid AI service.
+
+For existing Supabase projects, run `supabase/knowledge.sql` and deploy the
+`import-source` function. Full step-by-step instructions and file limits are in
+[`supabase/KNOWLEDGE_SETUP.md`](supabase/KNOWLEDGE_SETUP.md). New projects can run
+the complete `supabase/workspaces.sql`, then deploy the function for public links.
+
+Run all backend behavior checks with `python3 -m unittest -v test_workspaces.py test_knowledge.py`.

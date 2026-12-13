@@ -1,0 +1,2 @@
+[functions.import-source]
+verify_jwt = false

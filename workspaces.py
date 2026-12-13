@@ -2,6 +2,7 @@
 import re
 import secrets
 import uuid
+from knowledge import manage_sources, relevant_passage
 from datetime import datetime, timezone
 
 FAQ_THRESHOLD = 8
@@ -18,13 +19,14 @@ def is_host(workspace, user_id):
 def public_workspace(workspace, user_id):
     owner = workspace['ownerId'] == user_id
     host = is_host(workspace, user_id)
-    result = {key: value for key, value in workspace.items() if key not in {'members', 'topics', 'questions', 'cohosts', 'memberEmails'}}
+    result = {key: value for key, value in workspace.items() if key not in {'members', 'topics', 'questions', 'cohosts', 'memberEmails', 'sources'}}
     result['isOwner'] = owner
     result['isHost'] = host
     result['role'] = 'owner' if owner else 'cohost' if host else 'member'
     result['members'] = [{'id': member, 'email': workspace.get('memberEmails', {}).get(member, member),
                           'role': 'owner' if member == workspace['ownerId'] else 'cohost' if is_host(workspace, member) else 'member'}
                          for member in workspace['members']] if owner else []
+    result['knowledgeCount'] = sum(bool(source.get('published')) for source in workspace.get('sources', []))
     result['memberCount'] = len(workspace['members'])
     topics = {topic['id']: topic for topic in workspace['topics']}
     result['faqs'] = [dict(topic, count=sum(q['topicId'] == topic['id'] for q in workspace['questions']))
@@ -73,6 +75,8 @@ def operate(state, user, action, payload):
     workspace = next((w for w in spaces if w['id'] == payload.get('workspaceId') and user_id in w['members']), None)
     if not workspace:
         raise PermissionError('Workspace unavailable. Join with an invite code first.')
+    if action.startswith('knowledge_'):
+        return manage_sources(workspace, is_host(workspace, user_id), action, payload)
     if action == 'set_cohost':
         if workspace['ownerId'] != user_id:
             raise PermissionError('Only the creator can manage co-hosts.')
@@ -107,7 +111,10 @@ def operate(state, user, action, payload):
             workspace['topics'].append(topic)
         workspace['questions'].append({'id': uuid.uuid4().hex, 'topicId': topic['id'], 'text': text,
             'userId': user_id, 'author': user['email'], 'createdAt': datetime.now(timezone.utc).isoformat(),
-            'answer': '', 'answeredAt': None})
+            'answer': '', 'answeredAt': None, 'answerKind': 'host', 'citations': []})
+        automatic = relevant_passage(workspace, text)
+        if automatic:
+            workspace['questions'][-1].update(automatic, answeredAt=datetime.now(timezone.utc).isoformat())
     elif action == 'answer':
         if not is_host(workspace, user_id):
             raise PermissionError('Only hosts can approve answers.')
@@ -118,6 +125,8 @@ def operate(state, user, action, payload):
         if not answer or len(answer) > 5000:
             raise ValueError('Enter an answer of up to 5000 characters.')
         question['answer'] = answer
+        question['answerKind'] = 'host'
+        question['citations'] = []
         question['answeredAt'] = datetime.now(timezone.utc).isoformat()
         next(t for t in workspace['topics'] if t['id'] == question['topicId'])['answer'] = answer
     else:
